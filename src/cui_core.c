@@ -615,6 +615,14 @@ void cui_input_scroll(cui_ctx *ui, float dx, float dy) {
     cui__poke(ui);
 }
 
+void cui_input_pinch(cui_ctx *ui, float scale) {
+    if (!(scale > 0) || !isfinite(scale)) return;
+    const cui_input_event event = { .kind = CUI_INPUT_PINCH, .scale = scale };
+    if (cui__input_handled(ui, &event)) return;
+    ui->pinch = cui__clampf(ui->pinch + logf(scale), -7, 7);   /* a thousandfold each way */
+    cui__poke(ui);
+}
+
 /* ---- multi-touch ---- */
 
 static bool cui__touch_slot(int finger) { return finger >= 0 && finger < CUI_TOUCH_MAX; }
@@ -800,6 +808,18 @@ bool cui_wheel_take(cui_ctx *ui, cui_id id, cui_vec2 *delta) {
     ui->scroll_dx = ui->scroll_dy = 0;   /* consumed */
     return true;
 }
+float cui__take_pinch(cui_ctx *ui, cui_id id) {
+    if (!id || ui->pinch == 0 || ui->pinch_target != id || cui_is_disabled(ui)) return 1;
+    float scale = expf(ui->pinch);
+    ui->pinch = 0;   /* consumed */
+    return scale;
+}
+bool cui_pinch_take(cui_ctx *ui, cui_id id, float *scale) {
+    float s = cui__take_pinch(ui, id);
+    if (s == 1) return false;
+    if (scale) *scale = s;
+    return true;
+}
 bool cui_wants_keyboard(cui_ctx *ui) { return ui->edit != NULL || (ui->in_frame && ui->edit_prev); }
 bool cui_wants_mouse(cui_ctx *ui) { return ui->hot != 0 || ui->active != 0; }
 
@@ -852,7 +872,7 @@ float cui__take_vertical_wheel(cui_ctx *ui, cui_id id) {
 /** Resolve pointer hits against the previous layout, and choose the deepest compatible wheel target
  * before any widget is built. */
 static void cui__compute_hot(cui_ctx *ui) {
-    ui->hot = 0; ui->hot_layer = 0; ui->scroll_target = 0;
+    ui->hot = 0; ui->hot_layer = 0; ui->scroll_target = 0; ui->pinch_target = 0;
     if (!ui->mouse_inside) return;
     bool found_hot = false, fits = false;
     /* the wheel goes to the innermost scroll area that can move that way, so a
@@ -893,6 +913,14 @@ static void cui__compute_hot(cui_ctx *ui) {
         }
         if (h->flags & CUI_NF_BLOCKER) break;
         if (found_hot && fits) break;
+    }
+    if (ui->pinch == 0) return;
+    /* a pinch only zooms: it passes the scroll areas on the way, but not a popup over the canvas */
+    for (int i = ui->prev_hit_count - 1; i >= 0 && !ui->pinch_target; i--) {
+        const cui_hit *h = &ui->prev_hits[i];
+        if (!cui__rect_contains(h->rect, ui->mx, ui->my)) continue;
+        if ((h->flags & CUI_HIT_PINCH) && h->layer == ui->hot_layer) ui->pinch_target = h->id;
+        if (h->flags & CUI_NF_BLOCKER) break;
     }
 }
 
@@ -1228,6 +1256,7 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
+    ui->pinch = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;

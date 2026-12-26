@@ -263,7 +263,7 @@ static void cui__tl_vline(cui_ctx *ui, cui_rect pr, float rad, float x, float y0
 static void cui__paint_timeline(cui_ctx *ui, cui_node *n, void *data) {
     cui__tl_paint *p = data;
     cui_rect r = n->rect;
-    if (p->sid) cui__paint_wheel_hit(ui, p->sid, r);
+    if (p->sid) cui__paint_zoom_hit(ui, p->sid, r, false);
     cui__tl_geo g = cui__tl_geo_of(r, p->row_h, p->track_w, p->toggles);
     bool dark = ui->mode == CUI_THEME_DARK;
     float rad = ui->theme.radius_panel, sc = ui->scale;
@@ -720,14 +720,32 @@ typedef struct {
 static float cui__tle_t_at(const cui__tle_frame *f, double x) { return (float)(f->v->start + (x - f->g.plot_x) / f->k); }
 static int cui__tle_row_at(const cui__tle_frame *f, float y) { return (int)floorf((y - f->g.body_y + f->v->scroll) / f->row_h); }
 
-/* The left list and overflowing body scroll tracks; the ruler zooms time.
+/* zoom in by z, keeping the time at x where it is */
+static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
+    cui_timeline_view *v = f->v;
+    double range = v->end - v->start;
+    double nrng = CUI_MIN(CUI_MAX(range / z, (double)f->min_range), (double)(f->s1 - f->s0));
+    double u = CUI_CLAMP((double)(x - f->g.plot_x) / f->g.plot_w, 0.0, 1.0);
+    float s = (float)(v->start + u * (range - nrng)), e = (float)((double)s + nrng);
+    /* A fractional frame can be smaller than a float at this time position. */
+    if (e == s) {
+        if (s < v->end) e = nextafterf(s, v->end);
+        else s = nextafterf(e, v->start);
+    }
+    v->start = s; v->end = e;
+    f->user_moved = true;
+}
+
+/* The left list and overflowing body scroll tracks; the ruler and a pinch zoom time.
  * The middle button pans both axes without editing a key or clip. */
 static void cui__tle_wheel_and_pan(cui__tle_frame *f) {
     cui_ctx *ui = f->ui;
     cui__tl_state *st = f->st;
     cui_timeline_view *v = f->v;
     float mx = f->mx, my = f->my;
-    if (ui->scroll_target == f->sid && ui->hot_layer == ui->current_layer && (ui->scroll_dx != 0 || ui->scroll_dy != 0)) {
+    float pinch = cui__take_pinch(ui, f->sid);
+    if (pinch != 1) cui__tle_zoom(f, pinch, cui__wheel_point(ui, f->sid).x);
+    else if (ui->scroll_target == f->sid && ui->hot_layer == ui->current_layer && (ui->scroll_dx != 0 || ui->scroll_dy != 0)) {
         double range = v->end - v->start;
         cui_vec2 at = cui__wheel_point(ui, f->sid);
         bool overflow = f->nr * f->row_h > f->g.body_h + 0.5f;
@@ -738,16 +756,7 @@ static void cui__tle_wheel_and_pan(cui__tle_frame *f) {
             double dt = (double)cui__chart_pan_delta(ui) * 40.0 / f->g.plot_w * range;
             v->start = (float)(v->start - dt); v->end = (float)(v->end - dt);
         } else {
-            double z = pow(1.12, (double)ui->scroll_dy);
-            double nrng = CUI_MIN(CUI_MAX(range / z, (double)f->min_range), (double)(f->s1 - f->s0));
-            double u = CUI_CLAMP((double)(at.x - f->g.plot_x) / f->g.plot_w, 0.0, 1.0);
-            float s = (float)(v->start + u * (range - nrng)), e = (float)((double)s + nrng);
-            /* A fractional frame can be smaller than a float at this time position. */
-            if (e == s) {
-                if (s < v->end) e = nextafterf(s, v->end);
-                else s = nextafterf(e, v->start);
-            }
-            v->start = s; v->end = e;
+            cui__tle_zoom(f, pow(1.12, (double)ui->scroll_dy), at.x);
         }
         ui->scroll_dx = ui->scroll_dy = 0;
         f->user_moved = true;

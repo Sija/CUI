@@ -166,6 +166,9 @@ static cui_key cui__mac_key(NSEvent *e) {
     cui_input_scroll(self.app->ui, dx, dy);
 }
 
+/* a pinch on the trackpad: the change since the last event, as a part of the size before it */
+- (void)magnifyWithEvent:(NSEvent *)e { cui_input_pinch(self.app->ui, 1 + (float)e.magnification); }
+
 - (void)cursorUpdate:(NSEvent *)e { (void)e; }
 
 - (void)keyDown:(NSEvent *)e {

@@ -2044,7 +2044,7 @@ static float cui__cs_y(const cui__cs_paint *p, const cui__cs_geo *g, float v) {
 static void cui__paint_candles(cui_ctx *ui, cui_node *n, void *data) {
     cui__cs_paint *p = data;
     cui_rect r = n->rect;
-    if (p->wheel_on) cui__paint_wheel_hit(ui, p->wheel, r);
+    if (p->wheel_on) cui__paint_zoom_hit(ui, p->wheel, r, false);
     cui__cs_geo g = cui__cs_layout(r, p->axis_w, p->span, p->volume);
     float fs = cui__fs(ui, ui->theme.text_xs);
     cui_color muted = CUI_C(ui, TEXT_MUTED);
@@ -2180,8 +2180,13 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
     g = cui__cs_layout(rr, st->axis_w, st->span, volume);
     /* zoom around a point (0..1 across the plot) */
 #define CUI__CS_ZOOM(f, at) do { double m_ = st->first + (at) * st->span; st->span = CUI_CLAMP(st->span * (f), min_span, max_span); st->first = m_ - (at) * st->span; } while (0)
+    float at = cui__clampf((cui__wheel_point(ui, wid).x - g.plot.x) / g.plot.w, 0, 1);   /* the pointer, across the plot */
+    float pinch = pr.w > 0 ? cui__take_pinch(ui, wid) : 1;
+    if (pinch != 1) {
+        CUI__CS_ZOOM(1.0 / pinch, at);
+        st->press_x = ui->mx; st->press_first = st->first;   /* a drag goes on from here */
+    }
     if (!cui_is_disabled(ui) && ui->scroll_target == wid && (ui->scroll_dy != 0 || ui->scroll_dx != 0) && pr.w > 0) {
-        float at = cui__clampf((cui__wheel_point(ui, wid).x - g.plot.x) / g.plot.w, 0, 1);
         if (ui->scroll_dx != 0 || (ui->mods & CUI_MOD_SHIFT)) st->first -= (ui->scroll_dx != 0 ? ui->scroll_dx : ui->scroll_dy) * st->span * 0.06;
         else CUI__CS_ZOOM(pow(1.18, -ui->scroll_dy), at);
         ui->scroll_dx = ui->scroll_dy = 0;
