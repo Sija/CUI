@@ -6309,10 +6309,84 @@ static void test_rounded_clip_parts(void) {
             }
         } else {
             CHECK(CLIP_AT(150, 8) == page && CLIP_AT(150, 100) == page);   /* the header's color stays in the header */
+            CHECK(CLIP_AT(2, 2) == page && CLIP_AT(297, 2) == page && CLIP_AT(60, 2) == full);   /* and in the corners */
         }
 #undef CLIP_AT
         cui_destroy(ui);
     }
+    free(px);
+}
+
+typedef struct { int kind; } clip_arcs_ctx;
+/** A header that the arcs of two boxes cut, in the same corner or in two. */
+static void build_clip_arcs(cui_ctx *ui, void *u) {
+    clip_arcs_ctx *a = u;
+    cui_color ink = { 5, 197, 29, 255 };   /* without alpha this would stand for the text color */
+    if (a->kind == 2) {   /* parts of a pixel at two edges */
+        cui_box(ui, .id = "outer", .width = CUI_PX(300), .height = CUI_PX(200), .radius_tl = 16, .clip = true)
+            cui_box(ui, .pad = 0.99f, .width = CUI_FILL, .height = CUI_FILL)
+                cui_box(ui, .width = CUI_PX(298.02f), .height = CUI_PX(6.02f), .bg = ink) {}
+        return;
+    }
+    cui_box(ui, .id = "outer", .width = CUI_PX(300), .height = CUI_PX(200), .radius_tl = 40, .clip = true)
+        cui_row(ui, .width = CUI_FILL) {
+            if (a->kind == 0) cui_gap(ui, 16);
+            cui_box(ui, .id = "inner", .width = CUI_PX(200), .height = CUI_PX(200), .radius_tl = a->kind ? 0 : 16, .radius_tr = a->kind ? 30 : 0, .clip = true)
+                cui_box(ui, .width = CUI_FILL, .height = CUI_PX(20), .bg = ink) {}
+        }
+}
+/** How far a point is outside the arc of a corner on the left (or on the right) with radius c; negative inside. */
+static float clip_arc_out(float x, float y, float edge, float c, bool right) {
+    float dx = right ? x - (edge - c) : edge + c - x, dy = c - y;
+    return dx > 0 && dy > 0 ? sqrtf(dx * dx + dy * dy) - c : -1e9f;
+}
+/** At a small scale: a frame that starts between two pixels, filled by itself or by a header in it. */
+static void build_clip_small(cui_ctx *ui, void *u) {
+    bool header = *(bool *)u;
+    cui_box(ui, .pad = 5)
+        cui_box(ui, .width = CUI_PX(300), .height = CUI_PX(200), .radius = 60, .clip = true, .bg = header ? (cui_color){ 0 } : CUI_COLOR_DANGER)
+            if (header) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(40), .bg = CUI_COLOR_DANGER) {}
+}
+static void test_rounded_clip_arcs(void) {
+    printf("layout: a background inside the arcs of two boxes\n");
+    enum { W = 800, H = 600 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int kind = 0; kind < 3; kind++) {
+        cui_ctx *ui = new_ctx();
+        clip_arcs_ctx a = { .kind = kind };
+        run(ui, build_clip_arcs, &a, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "outer"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        const unsigned char *page = px + ((H - 1) * W + W - 1) * 4;
+        int outside = 0, missing = 0, dark = 0;
+        for (int y = 0; y < 24; y++) for (int x = 0; x < 302; x++) {
+            const unsigned char *p = px + (((int)r.y + y) * W + (int)r.x + x) * 4;
+            if (p[1] < 180) dark++;
+            if (kind == 2) continue;
+            float cx = (float)x + 0.5f, cy = (float)y + 0.5f, left = kind ? 0.0f : 16.0f;
+            float out = fmaxf(clip_arc_out(cx, cy, 0, 40, false), kind ? clip_arc_out(cx, cy, 200, 30, true) : clip_arc_out(cx, cy, 16, 16, false));
+            bool in_box = cx > left && cx < left + 200 && cy < 20;
+            if ((out > 1 || !in_box) && memcmp(p, page, 3) != 0) outside++;
+            if (out < -1 && in_box && !(p[0] == 5 && p[1] == 197 && p[2] == 29)) missing++;
+        }
+        CHECK(outside == 0);
+        CHECK(missing == 0);
+        CHECK(dark == 0);
+        cui_destroy(ui);
+    }
+    int edge[2];
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        bool header = k;
+        cui_set_viewport(ui, 800, 600, 0.1f);
+        run(ui, build_clip_small, &header, 3);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, 80, 60, 80 * 4, CUI_SW_RGBA);
+        edge[k] = px[15 * 4 + 1];   /* the top edge covers half of this pixel */
+        cui_destroy(ui);
+    }
+    CHECK(edge[0] < 250 && abs(edge[0] - edge[1]) <= 2);
     free(px);
 }
 
@@ -15453,6 +15527,7 @@ int main(void) {
     test_toast_deadline();
     test_rounded_clip();
     test_rounded_clip_parts();
+    test_rounded_clip_arcs();
     test_reorder();
     test_reorder_shrink();
     test_chrome();

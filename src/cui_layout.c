@@ -1016,30 +1016,95 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
 /** A box that clips and has rounded corners, and the next one around it. */
 typedef struct cui__frame { cui_rect rect; cui_corners radius; const struct cui__frame *up; } cui__frame;
 
-/** Fill r, a box without rounding of its own, but nothing outside the rounded corners of the frames that clip it. */
-static void cui__fill_in_frame(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
-    cui_rect in = r;
-    float own[4] = { 0 }, most = 0;
-    const cui__frame *cut = NULL;
-    for (const cui__frame *up = frame; up; up = up->up) in = cui__rect_intersect(in, up->rect);
+/** A convex outline, and room for the next one. */
+typedef struct { cui_vec2 *p, *next; int n; } cui__outline;
+
+/** Keep the side of a line where nx * x + ny * y <= d. That adds at most one point. */
+static void cui__cut_outline(cui__outline *o, float nx, float ny, float d) {
+    int m = 0;
+    for (int i = 0; i < o->n; i++) {
+        cui_vec2 a = o->p[i], b = o->p[(i + 1) % o->n];
+        float da = nx * a.x + ny * a.y - d, db = nx * b.x + ny * b.y - d;
+        if (da <= 0) o->next[m++] = a;
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            float t = da / (da - db);
+            o->next[m++] = (cui_vec2){ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t };
+        }
+    }
+    cui_vec2 *p = o->p;
+    o->p = o->next; o->next = p; o->n = m;
+}
+
+/** Fill the part of r that is inside every frame, as an outline. */
+static void cui__fill_in_frames(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
+    enum { ARC = 16 };   /* lines for a corner */
+    int cap = 8;
+    for (const cui__frame *f = frame; f; f = f->up) cap += 4 * ARC;
+    cui__outline o = { cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)cap), cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)cap), 4 };
+    for (const cui__frame *f = frame; f; f = f->up) r = cui__rect_intersect(r, f->rect);
+    o.p[0] = (cui_vec2){ r.x, r.y }; o.p[1] = (cui_vec2){ r.x + r.w, r.y };
+    o.p[2] = (cui_vec2){ r.x + r.w, r.y + r.h }; o.p[3] = (cui_vec2){ r.x, r.y + r.h };
     for (; frame; frame = frame->up) {
         cui_rect q = frame->rect;
         float rad[4] = { frame->radius.tl, frame->radius.tr, frame->radius.br, frame->radius.bl };
+        for (int k = 0; k < 4; k++) {
+            float sx = k == 1 || k == 2 ? 1.0f : -1.0f, sy = k >= 2 ? 1.0f : -1.0f, c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
+            if (c <= 0) continue;
+            float cx = sx > 0 ? q.x + q.w - c : q.x + c, cy = sy > 0 ? q.y + q.h - c : q.y + c;
+            for (int i = 0; i < ARC; i++) {
+                float t = 1.57079633f * ((float)i + 0.5f) / ARC, nx = sx * cosf(t), ny = sy * sinf(t);
+                cui__cut_outline(&o, nx, ny, nx * cx + ny * cy + c);
+            }
+        }
+    }
+    cui_vec2 *p = o.p, lo = { 1e9f, 1e9f }, hi = { -1e9f, -1e9f };
+    int n = 0;   /* without the points on top of each other, which have no edge between them */
+    for (int i = 0; i < o.n; i++) {
+        if (n && hypotf(p[i].x - p[n - 1].x, p[i].y - p[n - 1].y) <= 0.01f) continue;
+        p[n++] = p[i];
+        lo.x = CUI_MIN(lo.x, p[i].x); lo.y = CUI_MIN(lo.y, p[i].y); hi.x = CUI_MAX(hi.x, p[i].x); hi.y = CUI_MAX(hi.y, p[i].y);
+    }
+    while (n > 1 && hypotf(p[0].x - p[n - 1].x, p[0].y - p[n - 1].y) <= 0.01f) n--;
+    if (n < 3) return;
+    /* a sliver thinner than a pixel is a pixel thick and as much fainter */
+    float s = ui->scale * ui->dl.xform_stack[ui->dl.xform_depth - 1].scale, kx = CUI_MIN((hi.x - lo.x) * s, 1), ky = CUI_MIN((hi.y - lo.y) * s, 1);
+    if (kx * ky < 1.0f / 512) return;
+    for (int i = 0; i < n && (kx < 1 || ky < 1); i++) {
+        cui_vec2 mid = { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f };
+        p[i] = (cui_vec2){ mid.x + (p[i].x - mid.x) / kx, mid.y + (p[i].y - mid.y) / ky };
+    }
+    bg = cui_color_of(ui, bg);
+    bg.a = (uint8_t)((float)bg.a * kx * ky + 0.5f);
+    if (bg.a) cui_draw_polygon(ui, p, n, bg);
+}
+
+/** Fill r, a box without rounding of its own, but nothing outside the rounded corners of the frames that clip it. */
+static void cui__fill_in_frame(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
+    cui_rect in = r;
+    float own[4] = { 0 };
+    const cui__frame *cut = NULL, *other = NULL;   /* a frame that cuts the box beside its corner, and one more that reaches it */
+    for (const cui__frame *f = frame; f; f = f->up) in = cui__rect_intersect(in, f->rect);
+    if (in.w <= 0 || in.h <= 0) return;
+    for (const cui__frame *f = frame; f; f = f->up) {
+        cui_rect q = f->rect;
+        float rad[4] = { f->radius.tl, f->radius.tr, f->radius.br, f->radius.bl };
+        bool reaches = false, part = false;
         for (int k = 0; k < 4; k++) {
             bool right = k == 1 || k == 2, bottom = k >= 2;
             float c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
             /* how far the box starts from the frame's corner */
             float x = right ? q.x + q.w - in.x - in.w : in.x - q.x, y = bottom ? q.y + q.h - in.y - in.h : in.y - q.y;
-            if (x >= c || y >= c) continue;
-            float out = hypotf(c - x, c - y) - c;
-            if (out <= 0) continue;   /* inside the arc */
+            if (x >= c || y >= c || (c - x) * (c - x) + (c - y) * (c - y) <= c * c) continue;   /* inside the arc */
+            reaches = true;
             own[k] = CUI_MAX(own[k], c);
-            /* only a part of the arc is in the box. Of several such frames the one that cuts off the most counts */
-            if ((x > 0.01f || y > 0.01f || c * 2 > CUI_MIN(in.w, in.h)) && out > most) { most = out; cut = frame; }
+            if (x > 0.01f || y > 0.01f || c * 2 > CUI_MIN(in.w, in.h)) part = true;   /* only a part of the arc is in the box */
         }
+        if (part && !cut) cut = f;
+        else if (reaches) other = f;
     }
-    if (cut) cui__draw_rect_part(ui, cut->rect, cut->radius, r, bg);
-    else if (own[0] > 0 || own[1] > 0 || own[2] > 0 || own[3] > 0) cui_draw_rect(ui, in, (cui_corners){ own[0], own[1], own[2], own[3] }, bg);
+    if (cut) {
+        if (other || !cui__draw_rect_part(ui, cut->rect, cut->radius, r, bg)) cui__fill_in_frames(ui, frame, r, bg);
+    } else if (own[0] > 0 || own[1] > 0 || own[2] > 0 || own[3] > 0) cui_draw_rect(ui, in, (cui_corners){ own[0], own[1], own[2], own[3] }, bg);
     else cui_draw_rect(ui, r, CUI_CORNERS(0), bg);
 }
 

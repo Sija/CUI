@@ -205,23 +205,28 @@ static int cui__pixel_runs(float lo, float hi, float at[4], float cover[3]) {
     return n;
 }
 
-void cui__draw_rect_part(cui_ctx *ui, cui_rect r, cui_corners rad, cui_rect part, cui_color fill) {
-    if (ui->dl.clip_depth >= CUI_COUNTOF(ui->dl.clip_stack)) { cui_draw_rect(ui, part, CUI_CORNERS(0), fill); return; }
+bool cui__draw_rect_part(cui_ctx *ui, cui_rect r, cui_corners rad, cui_rect part, cui_color fill) {
+    if (ui->dl.clip_depth >= CUI_COUNTOF(ui->dl.clip_stack)) return false;
     fill = cui_color_of(ui, fill);
     cui_xform x = cui__xf(ui);
     float s = ui->scale * x.scale;
-    /* where the part reaches the edge of r, that edge is drawn as it is */
-    float x0 = part.x <= r.x + 0.01f ? r.x - 2 : part.x, x1 = part.x + part.w >= r.x + r.w - 0.01f ? r.x + r.w + 2 : part.x + part.w;
-    float y0 = part.y <= r.y + 0.01f ? r.y - 2 : part.y, y1 = part.y + part.h >= r.y + r.h - 0.01f ? r.y + r.h + 2 : part.y + part.h;
+    float x0 = part.x * s + x.ox, x1 = (part.x + part.w) * s + x.ox, y0 = part.y * s + x.oy, y1 = (part.y + part.h) * s + x.oy;
+    /* where the part reaches the edge of r, that edge is drawn as it is: take in the pixels around it */
+    if (part.x <= r.x + 0.01f) x0 = floorf(CUI_MIN(x0, r.x * s + x.ox)) - 2;
+    if (part.y <= r.y + 0.01f) y0 = floorf(CUI_MIN(y0, r.y * s + x.oy)) - 2;
+    if (part.x + part.w >= r.x + r.w - 0.01f) x1 = ceilf(CUI_MAX(x1, (r.x + r.w) * s + x.ox)) + 2;
+    if (part.y + part.h >= r.y + r.h - 0.01f) y1 = ceilf(CUI_MAX(y1, (r.y + r.h) * s + x.oy)) + 2;
     float ax[4], ay[4], cx[3], cy[3];
-    int nx = cui__pixel_runs(x0 * s + x.ox, x1 * s + x.ox, ax, cx), ny = cui__pixel_runs(y0 * s + x.oy, y1 * s + x.oy, ay, cy);
+    int nx = cui__pixel_runs(x0, x1, ax, cx), ny = cui__pixel_runs(y0, y1, ay, cy);
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
         cui_color c = fill;
         c.a = (uint8_t)((float)fill.a * cx[i] * cy[j] + 0.5f);
+        if (!c.a) continue;   /* without alpha a color can stand for one of the theme */
         cui__push_clip_px(ui, (cui_rect){ ax[i], ay[j], ax[i + 1] - ax[i], ay[j + 1] - ay[j] });
         cui_draw_rect(ui, r, rad, c);
         cui_pop_clip(ui);
     }
+    return true;
 }
 
 void cui_draw_rect_gradient(cui_ctx *ui, cui_rect r, cui_corners rad, cui_color top, cui_color bottom) {
