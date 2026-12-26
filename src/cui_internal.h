@@ -460,8 +460,7 @@ typedef struct {
     cui_id bars[4]; int count; cui_id maximize; uint64_t frame;
     cui_rect system_buttons; float room[4];   /* what the segments left free for the system's window buttons */
 } cui__title_bar_list;
-/* After layout: asks for another frame if a segment has moved under the system's window buttons or away from them. */
-void cui__title_bar_settle(cui_ctx *ui);
+float cui__title_bar_room(cui_rect bar, cui_rect buttons);
 typedef struct cui_hit {
     cui_id id;
     cui_rect rect;
