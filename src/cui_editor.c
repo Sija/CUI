@@ -867,11 +867,17 @@ static void cui__edf_edit_keys(cui__edf *f) {
     }
     bool undo = prim && !shift && cui_key_pressed(ui, CUI_KEY_Z);
     bool redo = prim && ((shift && cui_key_pressed(ui, CUI_KEY_Z)) || cui_key_pressed(ui, CUI_KEY_Y));
-    if ((undo || redo) && cui__edit_undo_step(ui, e, buf, E->cap, !undo)) {
-        E->len = (int)strlen(buf);
-        cui__ed_index(E);
-        E->changed = E->reveal = true;
-        st->pref_col = -1;
+    if (undo || redo) {
+        bool can_step = undo ? (e->undo_pos > 0) : (e->undo_pos + 1 < e->undo_count);
+        int target = undo ? e->undo_pos - 1 : e->undo_pos + 1;
+        if (can_step && strlen(e->undo[target]) + 1 > E->cap) {
+            E->refused = true;
+        } else if (cui__edit_undo_step(ui, e, buf, E->cap, !undo)) {
+            E->len = (int)strlen(buf);
+            cui__ed_index(E);
+            E->changed = E->reveal = true;
+            st->pref_col = -1;
+        }
     }
     cui__edf_backspace(f);
     for (int rep = ui->kpressed[CUI_KEY_DELETE]; rep > 0; rep--) {

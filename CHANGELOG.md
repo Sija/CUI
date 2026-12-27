@@ -89,6 +89,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Windows, software renderer: a window that comes back from the taskbar, is shown again or was covered shows its whole content at once. Parts of it could stay black until the pointer passed over them ([#358](https://github.com/yappologistic/CUI/pull/358), [#364](https://github.com/yappologistic/CUI/issues/364)).
 - Syntax highlighting: `/*/` now starts a block comment instead of immediately closing it ([#348](https://github.com/yappologistic/CUI/pull/348)).
 - Diff viewer: with a `language`, the lines of a block comment that begin with a space are drawn. They were empty. Code block: text after a tab in a comment and text after the 256th word of a line are drawn too ([#348](https://github.com/yappologistic/CUI/pull/348)).
+- Code editor: an undo or redo to a text that no longer fits in `cap` is refused and reported in `refused`. It was cut off before ([#244](https://github.com/yappologistic/CUI/pull/244)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
