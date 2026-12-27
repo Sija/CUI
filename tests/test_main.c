@@ -14334,6 +14334,53 @@ static void test_carousel_controls(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int slide; bool wide; double advance; cui_rect rect; } car_swipe_ctx;
+
+/** Five slides, each with a box wider than the slide if asked. */
+static void build_car_swipe(cui_ctx *ui, void *user) {
+    car_swipe_ctx *c = user;
+    cui_column(ui, .pad = 20, .width = CUI_FILL) {
+        cui_carousel(ui, "car", 5, &c->slide, .height = 200, .auto_advance = (float)c->advance) {
+            for (int k = 0; k < 5; k++) cui_carousel_slide(ui) {
+                if (c->wide) cui_scroll(ui, "wide", .horizontal = true, .width = CUI_FILL, .height = CUI_PX(180)) cui_box(ui, .width = CUI_PX(3000), .height = CUI_PX(50)) {}
+            }
+        }
+        c->rect = cui_last_rect(ui);
+    }
+}
+/** The darkest pixel of the arrow on the left, after the pointer rested at a place. */
+static int car_arrow_shade(cui_ctx *ui, car_swipe_ctx *c, float x, float y, int frames) {
+    enum { width = 800, height = 600, stride = width * 4 };
+    cui_input_mouse_move(ui, x, y);
+    run(ui, build_car_swipe, c, frames);
+    unsigned char *px = malloc(height * stride);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px, width, height, stride, CUI_SW_RGBA);
+    int darkest = 255;
+    for (int j = 110; j < 131; j++)
+        for (int i = 40; i < 61; i++) if (px[j * stride + i * 4] < darkest) darkest = px[j * stride + i * 4];
+    free(px);
+    return darkest;
+}
+static void test_carousel_arrows(void) {
+    printf("carousel: the arrows stay, and it does not go on, while the pointer is on one\n");
+    car_swipe_ctx c = { .slide = 1, .advance = 0.5 };
+    cui_ctx *ui = new_ctx();
+    run(ui, build_car_swipe, &c, 2);
+    const int shown = car_arrow_shade(ui, &c, 400, 120, 60);
+    CHECK(shown < 150 && c.slide == 1);
+    CHECK(abs(car_arrow_shade(ui, &c, 50, 120, 60) - shown) < 20);
+    CHECK(c.slide == 1);
+    /* a click turns the slide back, and the arrow stays for the next one */
+    click_at(ui, build_car_swipe, &c, 50, 120);
+    CHECK(c.slide == 0);
+    run(ui, build_car_swipe, &c, 60);
+    CHECK(c.slide == 0);
+    /* below the slides it is not pointed at */
+    CHECK(car_arrow_shade(ui, &c, 400, 500, 60) > shown + 60);
+    CHECK(c.slide != 0);
+    cui_destroy(ui);
+}
+
 /* ---- wheel areas inside a moved node ---- */
 /* The slides of a carousel and the content of an opened swipe row are drawn away from where the row they
  * sit in begins; a wheel area must be where the component is drawn. The swipe row draws its content with a
@@ -15897,6 +15944,7 @@ int main(void) {
     test_tour();
     test_photo();
     test_carousel_controls();
+    test_carousel_arrows();
     test_wheel_in_moved_node();
     test_files();
     test_fs_list_full_names();
