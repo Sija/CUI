@@ -16,6 +16,11 @@ static const char *page_icons[PAGE_COUNT] = {
 const char *gallery_page_name(int page) { return page >= 0 && page < PAGE_COUNT ? page_names[page] : gallery_more_name(page - PAGE_COUNT); }
 int gallery_page_total(void) { return PAGE_COUNT + gallery_more_count(); }
 
+static void toggle_theme(cui_ctx *ui) {
+    gallery_system_theme = false;
+    cui_set_theme(ui, cui_get_theme_mode(ui) == CUI_THEME_DARK ? CUI_THEME_LIGHT : CUI_THEME_DARK);
+}
+
 void gallery_init(gallery *g) {
     memset(g, 0, sizeof *g);
     g->page = PAGE_OVERVIEW;
@@ -103,11 +108,8 @@ static void sidebar(cui_ctx *ui, gallery *g, bool drawer) {
         cui_column(ui, .gap = 12, .pad = 8) {
             const char *modes[2] = { "Light", "Dark" };
             const char *mode_icons[2] = { CUI_ICON_SUN, CUI_ICON_MOON };
-            int mode = g->dark ? 1 : 0;
-            if (cui_segmented(ui, "theme", modes, 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) {
-                g->dark = mode == 1;
-                cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT);
-            }
+            int mode = cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;
+            if (cui_segmented(ui, "theme", modes, 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) toggle_theme(ui);
             cui_row(ui, .justify = CUI_JUSTIFY_BETWEEN) {
                 for (int a = 0; a < CUI_ACCENT_COUNT; a++) {
                     static const unsigned hex[CUI_ACCENT_COUNT] = { 0x555555, 0x7747ff, 0x0562ef, 0x00864b, 0xf3ad20, 0xc25300, 0xd1403a, 0xd23286 };
@@ -807,7 +809,7 @@ static void dialogs(cui_ctx *ui, gallery *g) {
     case 1: g->page = PAGE_BUTTONS; break;
     case 2: g->page = PAGE_INPUTS; break;
     case 3: g->page = PAGE_CHARTS; break;
-    case 4: g->dark = !g->dark; cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT); break;
+    case 4: toggle_theme(ui); break;
     case 5: g->accent = (g->accent + 1) % CUI_ACCENT_COUNT; cui_set_accent(ui, (cui_accent)g->accent); break;
     case 6: g->page = PAGE_FEEDBACK; break;
     case 7: g->dialog_open = true; break;
@@ -819,7 +821,7 @@ static void dialogs(cui_ctx *ui, gallery *g) {
 void gallery_frame(cui_ctx *ui, gallery *g) {
     if (!cui_wants_keyboard(ui)) {
         if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_K)) g->palette_open = !g->palette_open;
-        if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_J)) { g->dark = !g->dark; cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT); }
+        if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_J)) toggle_theme(ui);
     }
     /* below 760 points the page list moves into a drawer behind a menu button */
     bool narrow = cui_viewport_size(ui).x < 760;
