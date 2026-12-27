@@ -10583,6 +10583,13 @@ static void test_pinch_while_dragging(void) {
     run(ui, build_pinch, &a, 2);
     CHECK_NEAR(a.image.cx, once.cx, 1e-3);
     CHECK_NEAR(a.image.cy, once.cy, 1e-3);
+    /* the pointer moves on in the frame of the pinch: from 40 to 70 points right of the middle and from 30 to 55 above it */
+    cui_input_mouse_move(ui, 470, 145);
+    cui_input_pinch(ui, 1.5f);
+    run(ui, build_pinch, &a, 1);
+    CHECK_NEAR(a.image.zoom, 4.5f, 1e-3);
+    CHECK_NEAR(a.image.cx, once.cx + 40 / 3.0 - 70 / 4.5, 0.02);
+    CHECK_NEAR(a.image.cy, once.cy - 30 / 3.0 + 55 / 4.5, 0.02);
     cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
     run(ui, build_pinch, &a, 2);
     cui_image_destroy(ui, a.tex);
@@ -10663,6 +10670,22 @@ static void test_pinch_while_editing(void) {
         CHECK_NEAR(a.keys[0].x, part ? 3 : 4.25f, 0.01);
         CHECK_NEAR(a.clips[0].start, part == 1 || part == 2 ? 4.25f : 3, 0.01);
         CHECK_NEAR(a.clips[0].end, part == 1 ? 6.25f : part == 3 ? 6.25f : 5, 0.01);
+        cui_destroy(ui);
+
+        /* the drag begins in the very frame of the pinch, seen from where it was pressed */
+        ui = new_ctx();
+        a = (pinch_edit){ .keys = { { .x = 3 } }, .clips = { { .start = 3, .end = 5, .offset = 1 } }, .view = { .start = 2, .end = 8 } };
+        run(ui, build_pinch_edit, &a, 4);
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_pinch_edit, &a, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_pinch_edit, &a, 1);
+        cui_input_mouse_move(ui, x + w / 6, y);
+        if (wheel) { cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL); cui_input_scroll(ui, 0, in ? 5 : -2); }
+        else cui_input_pinch(ui, in ? 2 : 0.8f);
+        run(ui, build_pinch_edit, &a, 2);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        CHECK_NEAR(a.keys[0].x, key, 0.01); CHECK_NEAR(a.clips[0].start, start, 0.01); CHECK_NEAR(a.clips[0].end, end, 0.01);
         cui_destroy(ui);
     }
 }

@@ -720,6 +720,12 @@ typedef struct {
 static float cui__tle_t_at(const cui__tle_frame *f, double x) { return (float)(f->v->start + (x - f->g.plot_x) / f->k); }
 static int cui__tle_row_at(const cui__tle_frame *f, float y) { return (int)floorf((y - f->g.body_y + f->v->scroll) / f->row_h); }
 
+/* a press that travelled far enough is a drag */
+static void cui__tle_travel(cui__tle_frame *f) {
+    float dx = f->mx - f->st->press_x, dy = f->my - f->st->press_y;
+    if (dx * dx + dy * dy > CUI__TL_DRAG * CUI__TL_DRAG) f->st->moved = true;
+}
+
 /* zoom in by z, keeping the time at x where it is */
 static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
     cui_timeline_view *v = f->v;
@@ -733,7 +739,8 @@ static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
         else s = nextafterf(e, v->start);
     }
     v->start = s; v->end = e;
-    /* what is dragged stays at its time: the drag so far is as long in time as it was */
+    /* what is dragged stays at its time: the drag so far, with the one that began in this frame, is as long in time as it was */
+    if (f->st->mode != TL_IDLE && f->st->mode != TL_PAN) cui__tle_travel(f);
     if (f->st->moved && e > s) f->st->press_x = f->mx - (float)((f->mx - f->st->press_x) * range / ((double)e - s));
     f->user_moved = true;
 }
@@ -933,8 +940,8 @@ static void cui__tle_drag(cui__tle_frame *f) {
     const cui_timeline_editor_opts *o = f->o;
     cui_timeline_editor_result *res = f->res;
     float s0 = f->s0, s1 = f->s1, fps = f->fps;
-    float dx = f->mx - st->press_x, dy = f->my - st->press_y;
-    if (!st->moved && dx * dx + dy * dy > CUI__TL_DRAG * CUI__TL_DRAG) st->moved = true;
+    float dx = f->mx - st->press_x;
+    cui__tle_travel(f);
     float t = cui__tle_t_at(f, f->mx);
     switch (st->mode) {
     case TL_SCRUB: {
