@@ -86,6 +86,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Gallery: "Password" and "New password" on the *Inputs* page each keep their own text, and the notification, profile and filter settings on the *Overlays* page no longer change one another ([#367](https://github.com/yappologistic/CUI/issues/367)).
 - Dock: its icons grow smoothly under the pointer without a new drawing for every size, which filled the glyph atlas: at display scale 2 it could reach 4096 pixels a side, 16 MB ([#362](https://github.com/yappologistic/CUI/pull/362)).
 - Windows, software renderer: a window that comes back from the taskbar, is shown again or was covered shows its whole content at once. Parts of it could stay black until the pointer passed over them ([#358](https://github.com/yappologistic/CUI/pull/358), [#364](https://github.com/yappologistic/CUI/issues/364)).
+- Syntax highlighting: `/*/` now starts a block comment instead of immediately closing it ([#348](https://github.com/yappologistic/CUI/pull/348)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 

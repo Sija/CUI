@@ -349,7 +349,7 @@ static bool cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, b
         }
         char c = s[i];
         if (lc && (size_t)(e - i) >= lc && strncmp(s + i, L->line_comment, lc) == 0) break;
-        if (c == '/' && i + 1 < e && s[i + 1] == '*') { in = true; continue; }
+        if (c == '/' && i + 1 < e && s[i + 1] == '*') { in = true; i += 2; continue; }
         if (c == '"' || c == '\'' || (c == '`' && L->backtick)) {
             i++;
             while (i < e && s[i] != c) { if (s[i] == '\\' && i + 1 < e) i++; i++; }

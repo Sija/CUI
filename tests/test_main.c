@@ -17571,6 +17571,10 @@ static void test_sql_colors(void) {
     CHECK(code_has("sql", "/* a */ SELECT", kw));
     CHECK(code_has("c", "if x", kw));
     CHECK(!code_has("c", "IF x", kw));                          /* C keeps its case */
+    /* slash-star-slash opens a block comment without immediately closing it */
+    CHECK(!code_has("c", "/*/ if (x) return; */", kw));
+    CHECK(!code_has("c", "/*/\nif (x) return;\n*/", kw));
+    CHECK(code_has("c", "/*/ a */ if (x)", kw));
 }
 
 /* ---- calendar: months and years ---- */
