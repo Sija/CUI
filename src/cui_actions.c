@@ -886,7 +886,8 @@ static void cui__swipe_actions(cui_ctx *ui, cui__swipe *s, float x, float radius
         if (left && k == 0) c.tl = c.bl = radius;
         if (!left && (k == n - 1 || end >= width)) c.tr = c.br = radius;
         bool clicked = cui__swipe_tile(ui, cui__hash(&key, sizeof key, s->id), &from->acts[k], end - at, c, k == 0 ? take : 0);
-        if (clicked && !closing) {
+        /* a click that ends outside the window is none, also with the pointer back here by now */
+        if (clicked && !closing && !(ui->mreleased[0] && ui->release_outside)) {
             s->result = key;
             s->st->goal = 0;
             s->st->mode = CUI__SWIPE_REST;   /* fingers still on the trackpad do not choose again */

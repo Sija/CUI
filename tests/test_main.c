@@ -2859,6 +2859,26 @@ static void test_swipe_outside(void) {
         CHECK_NEAR(swipe_offset(ui, &a), runs ? 0 : -swipe_reveal(ui), 1.01);
         cui_destroy(ui);
     }
+    /* a click on an action that ends out there, with the pointer back over it before the next frame */
+    for (int out = 0; out < 2; out++) {
+        swipe_mark_ctx a;
+        cui_ctx *ui = swipe_mark_open(&a);
+        const float x = a.row.x + a.row.w - 20, y = a.row.y + a.row.h / 2;
+        drag(ui, build_swipe_mark, &a, x, y, x - 100, 4);
+        run(ui, build_swipe_mark, &a, 60);
+        CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_swipe_mark, &a, 1);
+        if (out) cui_input_mouse_move(ui, x, -5);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_swipe_mark, &a, 60);
+        CHECK(a.result == (out ? -1 : 101));
+        CHECK_NEAR(swipe_offset(ui, &a), out ? -swipe_reveal(ui) : 0, 1.01);
+        cui_destroy(ui);
+    }
 }
 
 /** The moments between two gestures: a lift just as the row closes, a new touch before the next frame, another row. */
@@ -3066,8 +3086,39 @@ static void test_swipe_reserved(void) {
     CHECK_NEAR(b.value, 50, 0.01);
     CHECK_NEAR(swipe_bar(ui) - home, -70, 1.01);
     cui_destroy(ui);
-    /* down the page from a row: the first points come late, but they come, also when a lift follows them */
-    for (int more = 0; more < 2; more++) {
+    /* first points that something else got: the row under the pointer now gets none of the rest, held or flicked */
+    for (int flick = 0; flick < 2; flick++) {
+        b = (swipe_among_ctx){ .slide = 1, .value = 50 };
+        ui = new_ctx();
+        run(ui, build_swipe_among, &b, 3);
+        const cui_vec2 p = center(rect_of(ui, b.photos));
+        cui_input_mouse_move(ui, p.x, 20);
+        run(ui, build_swipe_among, &b, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        cui_input_scroll(ui, -2 / 44.0f, 0);
+        run(ui, build_swipe_among, &b, 1);
+        CHECK(b.slide != 1);
+        cui_input_mouse_move(ui, b.row.x + b.row.w - 20, b.row.y + b.row.h / 2);
+        cui_input_scroll(ui, (flick ? -60 : -4) / 44.0f, 0);
+        if (flick) cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        for (int k = 0; k < 4; k++) {
+            run(ui, build_swipe_among, &b, 1);
+            CHECK_NEAR(swipe_bar(ui) - home, 0, 0.01);
+            cui_input_scroll(ui, -10 / 44.0f, 0);
+        }
+        /* the next touch is the row's again */
+        cui_input_scroll_phase(ui, CUI_SCROLL_WHEEL);
+        run(ui, build_swipe_among, &b, 30);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        const float from = swipe_bar(ui);
+        cui_input_scroll(ui, -10 / 44.0f, 0);
+        run(ui, build_swipe_among, &b, 1);
+        CHECK_NEAR(swipe_bar(ui) - from, -10, 1.01);
+        cui_destroy(ui);
+    }
+    /* down the page from a row: the first points come late, but they come, also when a lift follows them, and
+     * another touch before the next frame */
+    for (int more = 0; more < 4; more++) {
         swipe_mark_ctx a;
         ui = swipe_mark_open(&a);
         const float top = a.row.y;
@@ -3077,10 +3128,11 @@ static void test_swipe_reserved(void) {
         cui_input_scroll(ui, 0, -3 / 44.0f);
         run(ui, build_swipe_mark, &a, 20);
         CHECK_NEAR(a.row.y, top, 0.01);
-        if (more) { cui_input_scroll(ui, 0, -7 / 44.0f); run(ui, build_swipe_mark, &a, 1); }
+        if (more >= 2) { cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM); cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS); run(ui, build_swipe_mark, &a, 1); }
+        if (more % 2) { cui_input_scroll(ui, 0, -7 / 44.0f); run(ui, build_swipe_mark, &a, 1); }
         cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
         run(ui, build_swipe_mark, &a, 90);
-        CHECK_NEAR(a.row.y, top - (more ? 10 : 3), 0.5);
+        CHECK_NEAR(a.row.y, top - (more % 2 ? 10 : 3), 0.5);
         cui_destroy(ui);
     }
 }
