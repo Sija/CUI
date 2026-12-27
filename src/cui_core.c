@@ -608,6 +608,7 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
             if (ui->in_frame) cui__flush_clicks(ui);
         }
     }
+    if (!down && ui->mdown[b] && b == CUI_MOUSE_LEFT) ui->release_away = !ui->mouse_inside;
     if (!down && ui->mdown[b]) {
         ui->mreleased[b] = true;
         if (b == CUI_MOUSE_LEFT) { ui->release_x = ui->mx; ui->release_y = ui->my; }
@@ -779,6 +780,7 @@ void cui_input_focus(cui_ctx *ui, bool focused) {
     if (cui__input_handled(ui, &event)) return;
     ui->window_focused = focused;
     if (!focused) {
+        if (ui->mdown[CUI_MOUSE_LEFT]) ui->release_away = !ui->mouse_inside;
         memset(ui->kdown, 0, sizeof ui->kdown);
         memset(ui->component_input.blocked_keys, 0, sizeof ui->component_input.blocked_keys);
         /* a held left button counts as released where the pointer was last seen */

@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- What is dragged no longer jumps when the pointer leaves the window with a button down: a board or node canvas, a slider, a divider, a row, a card. The pointer stays where it was until the button is let go. This concerned GLFW windows, middle and right button drags in the native X11 window, and hosts that call `cui_input_mouse_leave` during a drag.
+- What is dragged no longer jumps when the pointer leaves the window with a button down: a board or node canvas, a slider, a divider, a row, a card. The pointer stays where it was until the button is let go. This concerned GLFW windows, middle and right button drags in the native X11 window, and hosts that call `cui_input_mouse_leave` during a drag. Letting go out there ends the drag and does nothing else: no event, task, node, span or key is clicked, and no card, tab, table row, line or wire is dropped.
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
