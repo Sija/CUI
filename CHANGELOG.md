@@ -7,6 +7,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 ### Fixed
 
 - A background inside a box with `radius` and `clip` no longer shows outside the box's rounded corners. The headers of the stack trace, API explorer, feature flags, file browser, coverage, diff view, Gantt chart and waterfall did, and so did parts of the code editor and docking.
+- The divider of an image comparison no longer sticks out of the rounded corners of the picture when it is near the left or right edge.
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
