@@ -557,6 +557,7 @@ void cui_input_mouse_leave(cui_ctx *ui) {
     if (cui__input_handled(ui, &event)) return;
     ui->mouse_inside = false;
     ui->mx = ui->my = -1e6f;
+    ui->trackpad.held = (cui_vec2){ 0, 0 };   /* held back for what was under the pointer, not for where it comes back */
     cui__poke(ui);
 }
 
@@ -618,12 +619,17 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
 }
 
 void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
+    const cui_input_event event = { .kind = CUI_INPUT_SCROLL_PHASE, .phase = phase };
+    if (cui__input_handled(ui, &event)) return;
     if (phase == ui->trackpad.phase) return;
-    if (phase == CUI_SCROLL_MOMENTUM && ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) {
+    if (phase == CUI_SCROLL_CANCELLED) {
+        ui->trackpad.cancelled = ui->trackpad.owner;
+        phase = CUI_SCROLL_MOMENTUM;
+    } else if (phase == CUI_SCROLL_MOMENTUM && ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) {
         ui->trackpad.way.x += ui->scroll_dx; ui->trackpad.way.y += ui->scroll_dy;   /* a flick can be over before a frame saw it */
         ui->trackpad.lift = ui->frame + 1;
     }
-    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = ui->trackpad.held = (cui_vec2){ 0, 0 }; ui->trackpad.decided = false; }
+    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = (cui_vec2){ 0, 0 }; ui->trackpad.decided = ui->trackpad.passed = false; }
     ui->trackpad.phase = phase;
     cui__poke(ui);
 }
@@ -941,6 +947,8 @@ static void cui__compute_hot(cui_ctx *ui) {
     bool swipes = cui__scroll_swipes(ui);
     /* until the direction is known a row under the pointer holds the scroll back, and nothing behind it moves */
     bool waits = ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided;
+    const bool passed = ui->trackpad.passed;
+    ui->trackpad.passed |= waits && (ui->trackpad.way.x != 0 || ui->trackpad.way.y != 0);   /* unless a row holds them back */
     ui->scroll_dx += ui->trackpad.held.x; ui->scroll_dy += ui->trackpad.held.y;
     ui->trackpad.held = (cui_vec2){ 0, 0 };
     /* by the larger axis: a trackpad's vertical swipe drifts a little sideways, and that drift
@@ -957,9 +965,9 @@ static void cui__compute_hot(cui_ctx *ui) {
         if ((want_x || want_y) && !cui__scroll_reaches(ui, h->id)) h = &late;
         if (h->flags & CUI_HIT_WHEEL_X) swipes = waits = false;
         /* the row under the pointer, not one below a popover */
-        if (!fits && (swipes || waits) && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
+        if (!fits && (swipes || waits) && !passed && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
             ui->scroll_target = h->id; fits = true;
-            if (waits) { ui->trackpad.held = (cui_vec2){ ui->scroll_dx, ui->scroll_dy }; ui->scroll_dx = ui->scroll_dy = 0; }
+            if (waits) { ui->trackpad.passed = false; ui->trackpad.held = (cui_vec2){ ui->scroll_dx, ui->scroll_dy }; ui->scroll_dx = ui->scroll_dy = 0; }
             else if (ui->trackpad.phase != CUI_SCROLL_WHEEL) { ui->trackpad.owner = h->id; ui->trackpad.claimed = true; ui->scroll_dx = ui->trackpad.way.x; }
         }
         if (!fits && (h->flags & wheel)) {
@@ -1324,6 +1332,7 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
+    ui->trackpad.cancelled = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;

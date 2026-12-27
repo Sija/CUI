@@ -674,9 +674,11 @@ struct cui_ctx {
         cui_vec2 way;               /* where the scroll goes, in lines: a wheel by this frame, fingers by how far they went until that decided */
         cui_vec2 held;              /* what of that nothing has got yet: a row under the pointer may take it */
         bool decided;               /* the direction is known: only that moment gives them to a row */
+        bool passed;                /* something else got the first of them: no row takes the rest */
         bool claimed;               /* in this frame a row took them: one swipe begins */
         uint64_t lift;              /* the frame that sees the fingers lift before they decided: way has all they did */
         cui_id owner;               /* the swipe row they move: until they come down again nothing else scrolls */
+        cui_id cancelled;           /* the row whose swipe the system took away before this frame */
     } trackpad;
 
     struct {                        /* one scroll, from its first event on */
