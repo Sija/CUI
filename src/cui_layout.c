@@ -1035,44 +1035,64 @@ static void cui__cut_outline(cui__outline *o, float nx, float ny, float d) {
     o->p = o->next; o->next = p; o->n = m;
 }
 
+/** The radius of corner k of a frame, or 0 when its arc leaves the box in alone.
+ * x and y are how far in starts from that corner. */
+static float cui__arc_reach(const cui__frame *f, int k, cui_rect in, float *x, float *y) {
+    const cui_rect q = f->rect;
+    const float rad[4] = { f->radius.tl, f->radius.tr, f->radius.br, f->radius.bl };
+    const float c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
+    *x = k == 1 || k == 2 ? q.x + q.w - in.x - in.w : in.x - q.x;
+    *y = k >= 2 ? q.y + q.h - in.y - in.h : in.y - q.y;
+    return *x >= c || *y >= c || (c - *x) * (c - *x) + (c - *y) * (c - *y) <= c * c ? 0 : c;
+}
+
 /** Fill the part of r that is inside every frame, as an outline. */
 static void cui__fill_in_frames(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
-    enum { ARC = 16 };   /* lines for a corner */
+    enum { LINES = 256, POINTS = 128 };   /* at most for a corner, and for all of them without memory of the frame */
+    const float s = ui->scale * ui->dl.xform_stack[ui->dl.xform_depth - 1].scale;
+    float x, y;
     int cap = 8;
-    for (const cui__frame *f = frame; f; f = f->up) cap += 4 * ARC;
-    cui__outline o = { cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)cap), cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)cap), 4 };
     for (const cui__frame *f = frame; f; f = f->up) r = cui__rect_intersect(r, f->rect);
+/* a corner needs as many lines as keep them within a tenth of a pixel of the arc */
+#define ARC_LINES(c) ((int)CUI_MIN(ceilf(1.7562f * sqrtf((c) * s)) + 1, (float)LINES))
+    for (const cui__frame *f = frame; f; f = f->up) for (int k = 0; k < 4; k++) {
+        const float c = cui__arc_reach(f, k, r, &x, &y);
+        if (c > 0) cap += ARC_LINES(c);
+    }
+    cui_vec2 few[2][POINTS];
+    cui__outline o = { few[0], few[1], 4 };
+    if (cap > POINTS) { o.p = cui__frame_alloc(ui, sizeof(cui_vec2) * 2 * (size_t)cap); o.next = o.p + cap; }
     o.p[0] = (cui_vec2){ r.x, r.y }; o.p[1] = (cui_vec2){ r.x + r.w, r.y };
     o.p[2] = (cui_vec2){ r.x + r.w, r.y + r.h }; o.p[3] = (cui_vec2){ r.x, r.y + r.h };
-    for (; frame; frame = frame->up) {
-        cui_rect q = frame->rect;
-        float rad[4] = { frame->radius.tl, frame->radius.tr, frame->radius.br, frame->radius.bl };
-        for (int k = 0; k < 4; k++) {
-            float sx = k == 1 || k == 2 ? 1.0f : -1.0f, sy = k >= 2 ? 1.0f : -1.0f, c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
-            if (c <= 0) continue;
-            float cx = sx > 0 ? q.x + q.w - c : q.x + c, cy = sy > 0 ? q.y + q.h - c : q.y + c;
-            for (int i = 0; i < ARC; i++) {
-                float t = 1.57079633f * ((float)i + 0.5f) / ARC, nx = sx * cosf(t), ny = sy * sinf(t);
-                cui__cut_outline(&o, nx, ny, nx * cx + ny * cy + c);
-            }
+    for (const cui__frame *f = frame; f; f = f->up) for (int k = 0; k < 4; k++) {
+        const float c = cui__arc_reach(f, k, r, &x, &y);
+        if (c <= 0) continue;
+        const cui_rect q = f->rect;
+        const int lines = ARC_LINES(c);
+        const float sx = k == 1 || k == 2 ? 1.0f : -1.0f, sy = k >= 2 ? 1.0f : -1.0f;
+        const float cx = sx > 0 ? q.x + q.w - c : q.x + c, cy = sy > 0 ? q.y + q.h - c : q.y + c;
+        for (int i = 0; i < lines; i++) {
+            const float t = 1.57079633f * ((float)i + 0.5f) / (float)lines, nx = sx * cosf(t), ny = sy * sinf(t);
+            cui__cut_outline(&o, nx, ny, nx * cx + ny * cy + c);
         }
     }
+#undef ARC_LINES
     cui_vec2 *p = o.p, lo = { 1e9f, 1e9f }, hi = { -1e9f, -1e9f };
-    int n = 0;   /* without the points on top of each other, which have no edge between them */
     for (int i = 0; i < o.n; i++) {
-        if (n && hypotf(p[i].x - p[n - 1].x, p[i].y - p[n - 1].y) <= 0.01f) continue;
-        p[n++] = p[i];
         lo.x = CUI_MIN(lo.x, p[i].x); lo.y = CUI_MIN(lo.y, p[i].y); hi.x = CUI_MAX(hi.x, p[i].x); hi.y = CUI_MAX(hi.y, p[i].y);
     }
-    while (n > 1 && hypotf(p[0].x - p[n - 1].x, p[0].y - p[n - 1].y) <= 0.01f) n--;
-    if (n < 3) return;
+    if (o.n < 3) return;
     /* a sliver thinner than a pixel is a pixel thick and as much fainter */
-    float s = ui->scale * ui->dl.xform_stack[ui->dl.xform_depth - 1].scale, kx = CUI_MIN((hi.x - lo.x) * s, 1), ky = CUI_MIN((hi.y - lo.y) * s, 1);
+    const float kx = CUI_MIN((hi.x - lo.x) * s, 1), ky = CUI_MIN((hi.y - lo.y) * s, 1);
     if (kx * ky < 1.0f / 512) return;
-    for (int i = 0; i < n && (kx < 1 || ky < 1); i++) {
-        cui_vec2 mid = { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f };
-        p[i] = (cui_vec2){ mid.x + (p[i].x - mid.x) / kx, mid.y + (p[i].y - mid.y) / ky };
+    const cui_vec2 mid = { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f };
+    int n = 0;   /* without the points on top of each other, which have no edge between them */
+    for (int i = 0; i < o.n; i++) {
+        const cui_vec2 a = { mid.x + (p[i].x - mid.x) / kx, mid.y + (p[i].y - mid.y) / ky };
+        if (!n || hypotf(a.x - p[n - 1].x, a.y - p[n - 1].y) * s > 0.01f) p[n++] = a;
     }
+    while (n > 1 && hypotf(p[0].x - p[n - 1].x, p[0].y - p[n - 1].y) * s <= 0.01f) n--;
+    if (n < 3) return;
     bg = cui_color_of(ui, bg);
     bg.a = (uint8_t)((float)bg.a * kx * ky + 0.5f);
     if (bg.a) cui_draw_polygon(ui, p, n, bg);
@@ -1086,15 +1106,10 @@ static void cui__fill_in_frame(cui_ctx *ui, const cui__frame *frame, cui_rect r,
     for (const cui__frame *f = frame; f; f = f->up) in = cui__rect_intersect(in, f->rect);
     if (in.w <= 0 || in.h <= 0) return;
     for (const cui__frame *f = frame; f; f = f->up) {
-        cui_rect q = f->rect;
-        float rad[4] = { f->radius.tl, f->radius.tr, f->radius.br, f->radius.bl };
         bool reaches = false, part = false;
         for (int k = 0; k < 4; k++) {
-            bool right = k == 1 || k == 2, bottom = k >= 2;
-            float c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
-            /* how far the box starts from the frame's corner */
-            float x = right ? q.x + q.w - in.x - in.w : in.x - q.x, y = bottom ? q.y + q.h - in.y - in.h : in.y - q.y;
-            if (x >= c || y >= c || (c - x) * (c - x) + (c - y) * (c - y) <= c * c) continue;   /* inside the arc */
+            float x, y, c = cui__arc_reach(f, k, in, &x, &y);
+            if (c <= 0) continue;
             reaches = true;
             own[k] = CUI_MAX(own[k], c);
             if (x > 0.01f || y > 0.01f || c * 2 > CUI_MIN(in.w, in.h)) part = true;   /* only a part of the arc is in the box */

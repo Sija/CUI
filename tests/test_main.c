@@ -6388,6 +6388,21 @@ static void build_clip_small(cui_ctx *ui, void *u) {
         cui_box(ui, .width = CUI_PX(300), .height = CUI_PX(200), .radius = 60, .clip = true, .bg = header ? (cui_color){ 0 } : CUI_COLOR_DANGER)
             if (header) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(40), .bg = CUI_COLOR_DANGER) {}
 }
+/** A header in two boxes with the same large corner. */
+static void build_clip_twice(cui_ctx *ui, void *u) {
+    cui_box(ui, .id = "outer", .width = CUI_PX(400), .height = CUI_PX(400), .radius_tl = 80, .clip = true)
+        cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .radius_tl = 80, .clip = true)
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(*(float *)u), .bg = (cui_color){ 5, 197, 29, 255 }) {}
+}
+/** A very thin row that starts in the corner of its box. */
+static void build_clip_row_once(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_box(ui, .width = CUI_PX(300), .height = CUI_PX(200), .radius_tl = 16, .clip = true, .pad = 4)
+        cui_box(ui, .id = "row", .width = CUI_PX(292), .height = CUI_PX(0.005f), .bg = (cui_color){ 1, 1, 1, 255 }) {}
+}
+static void build_clip_row_twice(cui_ctx *ui, void *u) {
+    cui_box(ui, .width = CUI_PX(300), .height = CUI_PX(200), .radius_tl = 16, .clip = true) build_clip_row_once(ui, u);
+}
 static void test_rounded_clip_arcs(void) {
     printf("layout: a background inside the arcs of two boxes\n");
     enum { W = 800, H = 600 };
@@ -6405,18 +6420,53 @@ static void test_rounded_clip_arcs(void) {
         for (int y = 0; y < 24; y++) for (int x = 0; x < 302; x++) {
             const unsigned char *p = px + (((int)r.y + y) * W + (int)r.x + x) * 4;
             if (p[1] < 180) dark++;
-            if (kind == 2) continue;
-            float cx = (float)x + 0.5f, cy = (float)y + 0.5f, left = kind ? 0.0f : 16.0f;
-            float out = fmaxf(clip_arc_out(cx, cy, 0, 40, false), kind ? clip_arc_out(cx, cy, 200, 30, true) : clip_arc_out(cx, cy, 16, 16, false));
-            bool in_box = cx > left && cx < left + 200 && cy < 20;
-            if ((out > 1 || !in_box) && memcmp(p, page, 3) != 0) outside++;
-            if (out < -1 && in_box && !(p[0] == 5 && p[1] == 197 && p[2] == 29)) missing++;
+            float cx = (float)x + 0.5f, cy = (float)y + 0.5f;
+            float out = clip_arc_out(cx, cy, 0, kind == 2 ? 16 : 40, false);
+            if (kind == 0) out = fmaxf(out, clip_arc_out(cx, cy, 16, 16, false));
+            if (kind == 1) out = fmaxf(out, clip_arc_out(cx, cy, 200, 30, true));
+            const float x0 = kind == 0 ? 16 : kind == 1 ? 0 : 0.99f, x1 = kind == 2 ? 299.01f : x0 + 200, y0 = kind == 2 ? 0.99f : 0, y1 = kind == 2 ? 7.01f : 20;
+            const bool touches = cx + 0.5f > x0 && cx - 0.5f < x1 && cy + 0.5f > y0 && cy - 0.5f < y1;   /* the pixel and the box */
+            const bool within = cx - 0.5f >= x0 && cx + 0.5f <= x1 && cy - 0.5f >= y0 && cy + 0.5f <= y1;
+            if ((out > 1 || !touches) && memcmp(p, page, 3) != 0) outside++;
+            if (out < -1 && within && !(p[0] == 5 && p[1] == 197 && p[2] == 29)) missing++;
         }
         CHECK(outside == 0);
         CHECK(missing == 0);
         CHECK(dark == 0);
         cui_destroy(ui);
     }
+    /* a corner of 1600 pixels: as many lines as it takes to look round */
+    {
+        cui_ctx *ui = new_ctx();
+        float height = 40;
+        cui_set_viewport(ui, 40, 30, 20);
+        run(ui, build_clip_twice, &height, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "outer"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        int outside = 0, missing = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            const unsigned char *p = px + (y * W + x) * 4;
+            const float out = clip_arc_out((float)x + 0.5f - r.x * 20, (float)y + 0.5f - r.y * 20, 0, 1600, false);
+            if (out > 1 && memcmp(p, px, 3) != 0) outside++;
+            if (out < -1 && !(p[0] == 5 && p[1] == 197 && p[2] == 29)) missing++;
+        }
+        CHECK(outside == 0);
+        CHECK(missing == 0);
+        cui_destroy(ui);
+    }
+    /* a row of a fiftieth of a pixel is faint, as it is inside one box */
+    int faint[2];
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 200, 150, 4);
+        run(ui, k ? build_clip_row_twice : build_clip_row_once, NULL, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "row"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        faint[k] = 0;   /* over the rows of pixels it may share */
+        for (int y = -2; y <= 2; y++) faint[k] += px[((H - 1) * W + W - 1) * 4] - px[(((int)(r.y * 4) + y) * W + W / 2) * 4];
+        cui_destroy(ui);
+    }
+    CHECK(faint[0] > 2 && abs(faint[0] - faint[1]) <= 1);
     int edge[2];
     for (int k = 0; k < 2; k++) {
         cui_ctx *ui = new_ctx();
