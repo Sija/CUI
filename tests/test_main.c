@@ -834,6 +834,50 @@ static void test_tap_between_frames(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int clicks[2]; cui_rect at[2]; } tap_pair_ctx;
+
+static void build_tap_pair(cui_ctx *ui, void *user) {
+    tap_pair_ctx *t = user;
+    cui_column(ui, .pad = 20, .gap = 12, .width = CUI_PX(300)) {
+        for (int i = 0; i < 2; i++) {
+            if (cui_button(ui, i ? "Second" : "First")) t->clicks[i]++;
+            t->at[i] = cui_last_rect(ui);
+        }
+    }
+}
+
+/** A tap and what follows it at once: each press that ends on a button clicks it once. */
+static void test_tap_then_press(void) {
+    printf("interaction: a press right after a tap, before and after the frame that sees the tap\n");
+    for (int seen = 0; seen < 2; seen++) for (int other = 0; other < 2; other++) for (int held = 0; held < 2; held++) {
+        cui_ctx *ui = new_ctx();
+        tap_pair_ctx t = { { 0 }, { { 0 } } };
+        run(ui, build_tap_pair, &t, 3);
+        const cui_vec2 a = center(t.at[0]), b = center(t.at[other]);
+        cui_input_mouse_move(ui, a.x, a.y);
+        run(ui, build_tap_pair, &t, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        if (seen) run(ui, build_tap_pair, &t, 1);
+        cui_input_mouse_move(ui, b.x, b.y);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        if (held) {
+            run(ui, build_tap_pair, &t, 3);
+            /* the tap has clicked, the press has not yet; a tap on another button before any frame saw it is lost */
+            CHECK(t.clicks[0] == (seen || !other));
+            CHECK(t.clicks[1] == 0);
+            CHECK(cui_mouse_down(ui, CUI_MOUSE_LEFT));
+        }
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_tap_pair, &t, 4);
+        /* two taps in one frame are one double click */
+        if (other) CHECK(t.clicks[0] == seen && t.clicks[1] == 1);
+        else CHECK(t.clicks[0] == (seen || held ? 2 : 1));
+        CHECK(!cui_mouse_down(ui, CUI_MOUSE_LEFT));
+        cui_destroy(ui);
+    }
+}
+
 static void type(cui_ctx *ui, build_fn fn, void *u, const char *s) {
     cui_input_key(ui, CUI_KEY_NONE, false, 0);   /* typing happens without modifiers */
     cui_input_text(ui, s);
@@ -15206,6 +15250,7 @@ int main(void) {
     test_button_hover_after_idle();
     test_click_then_keys();
     test_tap_between_frames();
+    test_tap_then_press();
     test_keyboard_nav();
     test_copy_button_focus();
     test_nav_highlight();

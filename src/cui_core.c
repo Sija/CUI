@@ -581,6 +581,11 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
     if (cui__input_handled(ui, &event)) return;
     cui__poke(ui);
     if (down && (!ui->mdown[b] || ui->mrelease_next[b])) {
+        const bool tapped = ui->mrelease_next[b];
+        if (ui->mrelease_late[b]) {   /* the frame before saw that tap click: its release must not end this press */
+            ui->mreleased[b] = ui->mrelease_late[b] = false;
+            if (b == CUI_MOUSE_LEFT) { ui->active = 0; ui->active_clicked = false; }
+        }
         ui->mrelease_next[b] = false;
         ui->mpressed[b] = true;
         if (b == CUI_MOUSE_LEFT) {
@@ -595,6 +600,7 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
                     ui->pending_clicks.restarted = true;
                 }
             }
+            if (tapped && ui->pending_clicks.count) ui->mreleased[b] = true;   /* a tap here just before is a click of its own */
             ui->pending_clicks.count++;
             ui->pending_clicks.last_x = ui->mx;
             ui->pending_clicks.last_y = ui->my;
@@ -1237,9 +1243,10 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
-    for (int i = 0; i < 3; i++) if (ui->mrelease_next[i]) {
+    for (int i = 0; i < 3; i++) {
+        ui->mrelease_late[i] = ui->mrelease_next[i] && ui->mdown[i];   /* not down: the window lost the focus meanwhile */
         ui->mrelease_next[i] = false;
-        if (!ui->mdown[i]) continue;   /* the window lost the focus meanwhile */
+        if (!ui->mrelease_late[i]) continue;
         ui->mdown[i] = false;
         ui->mreleased[i] = true;
         cui__poke(ui);

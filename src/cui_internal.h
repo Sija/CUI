@@ -635,6 +635,7 @@ struct cui_ctx {
     bool mouse_inside;
     bool mdown[3], mpressed[3], mreleased[3];
     bool mrelease_next[3];         /* let go before a frame saw the press: the frame after that one sees the release */
+    bool mrelease_late[3];         /* and this is that release */
     float press_x, press_y, release_x, release_y;   /* where the left button was last pressed and released */
     int click_count;
     double last_click_time;
