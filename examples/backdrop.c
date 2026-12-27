@@ -110,7 +110,7 @@ int main(void) {
                 cui_slider(ui, "Opacity", &opacity, 0, 255, .format = "%.0f");
                 cui_app_set_backdrop_opacity(app, (uint8_t)opacity);
             }
-            if (!custom && (current == CUI_BACKDROP_TRANSLUCENT || current == CUI_BACKDROP_BLUR_ALWAYS))
+            if (win32 && !custom && (current == CUI_BACKDROP_TRANSLUCENT || current == CUI_BACKDROP_BLUR_ALWAYS))
                 cui_secondary(ui, "Alt+F4 closes the window, including when a fallback has no system title bar.");
         }
         if (toggle_theme) {
