@@ -934,6 +934,31 @@ Mouse: click places the caret, Shift+click extends, drag selects (the view scrol
 - Ctrl+F opens the find bar with the selected text: the matches are boxed, Enter and Shift+Enter (or the arrows) go to the next and previous one, wrapping around, and the count shows which one is selected. Case is ignored. Ctrl+G opens go to line (`42` or `42:7`). Esc closes the bar and returns to the code.
 - Esc in the code closes the find bar, or else clears the selection; with neither, it lets the next Tab move focus out of the editor, since Tab otherwise types.
 
+### Rich text editor
+
+A WYSIWYG rich-text editor backed by an HTML buffer, with a built-in formatting toolbar and an optional HTML source mode.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/rich-editor-dark.png"><img src="images/components/rich-editor.png" alt="Rich text editor"></picture>
+
+```c
+static char html[64 * 1024] = "<h1>Hello</h1>\n<p>Edit <strong>formatted</strong> text.</p>";
+
+cui_rich_editor_result r = cui_rich_editor(ui, "doc", html, sizeof html,
+                                           .height = 380, .placeholder = "Start writing...");
+if (r.changed) save_document(html);
+if (r.clicked_link) open_url(r.clicked_link);
+```
+
+You own the HTML string and its capacity, NUL terminated and edited in place. Changes serialize clean semantic HTML back into the buffer (`<p>`, `<h1>`..`<h6>`, `<strong>`, `<em>`, `<u>`, `<s>`, `<code>`, `<pre><code>`, `<blockquote>`, `<ul>`/`<ol>`/`<li>`, `<a href="...">`, `<span data-tone="..." style="color:...">`, `<br>`, `<hr>`, and `text-align`), and external edits to the buffer are parsed automatically on the next frame without re-parsing idle frames. An edit that would exceed `cap` is refused whole (`r.refused`) and leaves the buffer untouched.
+
+**HTML subset and `r.has_unsupported`:** the visual editor rewrites the buffer from its structured document model on the first edit, so constructs outside the supported subset are not kept. Specifically, unknown tags (`<img>`, `<table>`/`<tr>`/`<td>`, `<figure>`, `<div>` wrappers, `<iframe>`, etc.) are dropped or flattened to text, nested lists and nested blockquotes are flattened, comments, doctypes and `<script>`/`<style>`/`<head>` blocks are stripped, unsupported attributes (`id`, `class`, `start` on `<ol>`, `target`, `rel`, unknown CSS properties in `style`, etc.) are dropped, and `&nbsp;` between words becomes a plain space. Before the user makes any edit, `r.has_unsupported` is `true` whenever the loaded HTML contains any of those constructs (or exceeds the link table limit), so an app loading arbitrary HTML can warn the user, open in `.read_only = true`, or switch to `.show_source = true` instead.
+
+The toolbar provides a block-style menu (Paragraph, Headings 1–3, Blockquote, Code block), inline formatting toggles (Bold, Italic, Underline, Strikethrough, Inline code), a theme-aware text color palette, a link popover, bulleted and numbered lists, horizontal rule, alignment, undo/redo, and a Visual / HTML source toggle (`cui_code_editor` with `.lang = "html"`). Pass `.no_toolbar = true` or `.no_source_toggle = true` to hide them, `.show_source = true` to start in HTML source view, or `.read_only = true` to allow selection, copying and link clicks without editing.
+
+Mouse: click places the caret, Shift+click extends, drag selects across blocks, double-click selects a word, triple-click selects a block, and Ctrl+Click (Cmd+Click on macOS, or Click when `read_only`) on a link reports its URL in `r.clicked_link`. Keyboard: arrows, Ctrl+Left/Right by word (Alt+Left/Right on macOS), Up/Down keeping column, Home/End, Ctrl+Home/End, Page Up/Down, Ctrl+A/C/X/V (rich formatting preserved within the same editor instance; Ctrl+Shift+V pastes plain text), Ctrl+Z / Ctrl+Y (Cmd+Shift+Z on macOS), Ctrl+B/I/U, Ctrl+Shift+X (strikethrough), Ctrl+E (inline code), Ctrl+K (link popover), Enter (split block / exit empty list or quote) and Shift+Enter (`<br>`). With `CUI_TEXT_SHAPING=ON`, `read_only` displays right-to-left text shaped; interactive editing uses unshaped glyph positions, matching `cui_textarea`.
+
+Validate `r.clicked_link` before passing it to a URL opener, and sanitize the HTML output if you render it in a browser or untrusted viewer.
+
 ### Diff viewer
 
 Compares two versions of a text line by line.
