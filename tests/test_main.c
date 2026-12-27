@@ -19037,6 +19037,35 @@ static void test_atlas_shrink(void) {
     cui_destroy(ui);
 }
 
+/* ---- glyph atlas: the frame in which it grows is drawn like the next one ---- */
+static void test_atlas_growth_frame(void) {
+    printf("glyph atlas: text drawn before it grows keeps its glyphs\n");
+    at_inner = cui_sw_iface(g_sw);
+    cui_renderer_iface r = at_inner;
+    r.texture_create = at_create;
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r });
+    cui_set_viewport(ui, 900, 3200, 2);
+    cui_set_reduced_motion(ui, true);
+    at_ctx c = { false };
+    run(ui, build_at, &c, 2);
+    int w0 = at_w;
+    c.many = true;
+    unsigned char *px[2];
+    size_t size = 0;
+    for (int i = 0; i < 2; i++) {
+        run(ui, build_at, &c, 1);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        size = (size_t)dd->width_px * dd->height_px * 4;
+        px[i] = malloc(size);
+        cui_sw_render(g_sw, dd, px[i], dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
+        CHECK(at_w > w0);   /* it grew in the first of the two frames */
+    }
+    CHECK(!memcmp(px[0], px[1], size));
+    free(px[0]);
+    free(px[1]);
+    cui_destroy(ui);
+}
+
 /* ---- glyph atlas: a glyph wider than the atlas grows it, a huge one is skipped ---- */
 typedef struct { float dash, first; } wide_ctx;
 static void build_wide(cui_ctx *ui, void *u) {
@@ -20080,6 +20109,7 @@ int main(void) {
     test_terminal();
     test_emoji();
     test_atlas_shrink();
+    test_atlas_growth_frame();
     test_atlas_wide_glyph();
     test_sw_incremental();
     test_sw_scroll_blit();
