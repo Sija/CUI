@@ -154,7 +154,7 @@ cui_text(ui, "Quarterly report", .width = CUI_FILL);
 int action = cui_swipe_item_end(ui);   /* 0 = left action 0, 100 + i = right action i, -1 = none */
 ```
 
-Drag a row sideways, or swipe with two fingers on a trackpad: the row follows, and settles when you let go. Past half the reveal width, or with a flick, it opens; past 60% of the row it fires the first action on that side, which takes over the other actions and turns solid while letting go would run it. A drag that is let go outside the window runs nothing. Click the row or anywhere else, swipe it back, or swipe another row on a trackpad to close it.
+Drag a row sideways, or swipe with two fingers on a trackpad: the row follows, and settles when you let go. Past half the reveal width, or with a flick, it opens; past 60% of the row, and past 120% of the reveal width where that is more, it fires the first action on that side, which takes over the other actions and turns solid while letting go would run it. A drag, or a click on an action, that ends outside the window runs nothing. Click the row or anywhere else, swipe it back, or swipe another row on a trackpad to close it.
 
 On a trackpad the row knows that you let go when the window backend tells it with `cui_input_scroll_phase` (see [Input reference](integration.md#input-reference)), as the macOS one does. Without it the row settles once the scrolling pauses for 0.14 seconds, also while the fingers are still down.
 
