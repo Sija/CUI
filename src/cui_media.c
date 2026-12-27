@@ -279,6 +279,7 @@ bool cui_image_compare_ex(cui_ctx *ui, const char *id_str, cui_texture before, c
 typedef struct {
     cui_spring x, y, promote;
     bool dragging, flying, gone;
+    bool away;   /* the pointer is out of sight during the drag */
     int fly_dir;
     float from;   /* how far out a throw began, in its direction */
     float press_x, press_y, vel, last_x;
@@ -294,6 +295,7 @@ struct cui_stack_build {
     cui__stack_state *st;
     bool covered;      /* the card being built is not the top one */
     int focus_count;   /* and the controls in the focus order before it */
+    cui_id focus_scope;   /* and the focus scope that was active before it */
     int result;
     struct cui_stack_build *prev;
 };
@@ -326,12 +328,13 @@ void cui_card_stack_begin(cui_ctx *ui, const char *id_str, int count, const cui_
     b->w = tr.w > 0 ? tr.w : 300;
     cui_interact r = cui__interact(ui, top_id, CUI_IF_DRAG | CUI_IF_FOCUSABLE);
     if (!st->flying && r.hovered && ui->mpressed[0] && count > 0) {
-        st->dragging = true; st->vel = 0; st->last_x = ui->mx; st->last_t = ui->time;
+        st->dragging = true; st->away = false; st->vel = 0; st->last_x = ui->mx; st->last_t = ui->time;
         st->press_x = ui->mx - st->x.x; st->press_y = ui->my - st->y.x / 0.3f;   /* it may still be on its way back */
     }
     int throw_dir = 0;
     if (st->dragging) {
         if (ui->mdown[0]) {
+            st->away = !ui->mouse_inside;
             float mx = st->last_x;   /* a pointer that left the window is far off: the card waits where it last had it */
             if (ui->mouse_inside) { mx = ui->mx; st->y.x = (ui->my - st->press_y) * 0.3f; }
             st->x.x = mx - st->press_x;
@@ -343,7 +346,9 @@ void cui_card_stack_begin(cui_ctx *ui, const char *id_str, int count, const cui_
             ui->animating = true;
         } else {
             st->dragging = false;
-            if (fabsf(st->x.x) > b->w * 0.35f || fabsf(st->vel) > 900) throw_dir = (st->x.x + st->vel * 0.1f) > 0 ? 1 : -1;
+            /* let go out of sight, it goes back: nobody aimed that. The position may still be the last one seen */
+            bool away = st->away || ui->release_x < -1e5f;
+            if (!away && (fabsf(st->x.x) > b->w * 0.35f || fabsf(st->vel) > 900)) throw_dir = (st->x.x + st->vel * 0.1f) > 0 ? 1 : -1;
         }
     }
     if (ui->focus == top_id && !st->flying && !st->dragging) {
@@ -407,6 +412,7 @@ void cui_card_stack_item_begin(cui_ctx *ui, int depth) {
     cn->opacity = CUI_MAX(top ? 0.001f : 0, opacity);
     b->covered = !top;
     b->focus_count = ui->focus_count;
+    b->focus_scope = ui->active_focus_scope;
     cui__open(ui, n);
     cui_push_id_int(ui, depth);
 }
@@ -414,7 +420,11 @@ void cui_card_stack_item_begin(cui_ctx *ui, int depth) {
 void cui_card_stack_item_end(cui_ctx *ui) {
     struct cui_stack_build *b = (struct cui_stack_build *)ui->building.card_stack;
     if (b) cui_pop_id(ui);
-    if (b && b->covered) ui->focus_count = b->focus_count;   /* Tab stays on the top card */
+    if (b && b->covered) {
+        /* Tab stays on the top card, or in a focus scope outside the deck */
+        ui->focus_count = b->focus_count;
+        ui->active_focus_scope = b->focus_scope;
+    }
     cui__close(ui);
 }
 
