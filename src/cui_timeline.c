@@ -34,6 +34,7 @@ enum { TL_R_GROUP = 1, TL_R_COLLAPSED = 2, TL_R_MUTED = 4, TL_R_LOCKED = 8, TL_R
 typedef struct {
     int mode;
     float press_x, press_y, last_x, last_y;
+    float press_dx;   /* where it was pressed on the screen, from press_x, which a zoom moves */
     bool moved, was_selected;
     int mods;
     int grab_track, grab_key, grab_row;
@@ -720,12 +721,6 @@ typedef struct {
 static float cui__tle_t_at(const cui__tle_frame *f, double x) { return (float)(f->v->start + (x - f->g.plot_x) / f->k); }
 static int cui__tle_row_at(const cui__tle_frame *f, float y) { return (int)floorf((y - f->g.body_y + f->v->scroll) / f->row_h); }
 
-/* a press that travelled far enough is a drag */
-static void cui__tle_travel(cui__tle_frame *f) {
-    float dx = f->mx - f->st->press_x, dy = f->my - f->st->press_y;
-    if (dx * dx + dy * dy > CUI__TL_DRAG * CUI__TL_DRAG) f->st->moved = true;
-}
-
 /* zoom in by z, keeping the time at x where it is */
 static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
     cui_timeline_view *v = f->v;
@@ -739,9 +734,13 @@ static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
         else s = nextafterf(e, v->start);
     }
     v->start = s; v->end = e;
-    /* what is dragged stays at its time: the drag so far, with the one that began in this frame, is as long in time as it was */
-    if (f->st->mode != TL_IDLE && f->st->mode != TL_PAN) cui__tle_travel(f);
-    if (f->st->moved && e > s) f->st->press_x = f->mx - (float)((f->mx - f->st->press_x) * range / ((double)e - s));
+    /* what is dragged stays at its time: the way from the press is as long in time as it was, also when it is no drag yet */
+    cui__tl_state *st = f->st;
+    if (st->mode != TL_IDLE && e > s) {
+        const float px = f->mx - (float)((f->mx - st->press_x) * range / ((double)e - s));
+        st->press_dx += st->press_x - px;
+        st->press_x = px;
+    }
     f->user_moved = true;
 }
 
@@ -874,7 +873,7 @@ static void cui__tle_press(cui__tle_frame *f) {
     const cui__tl_geo *g = &f->g;
     float mx = f->mx, my = f->my;
     st->press_x = st->last_x = mx; st->press_y = st->last_y = my;
-    st->moved = false; st->was_selected = false;
+    st->press_dx = 0; st->moved = false; st->was_selected = false;
     st->mods = ui->mods;
     st->mode = TL_NONE;
     int row = cui__tle_row_at(f, my);
@@ -940,8 +939,8 @@ static void cui__tle_drag(cui__tle_frame *f) {
     const cui_timeline_editor_opts *o = f->o;
     cui_timeline_editor_result *res = f->res;
     float s0 = f->s0, s1 = f->s1, fps = f->fps;
-    float dx = f->mx - st->press_x;
-    cui__tle_travel(f);
+    float dx = f->mx - st->press_x, way = dx - st->press_dx, dy = f->my - st->press_y;
+    if (way * way + dy * dy > CUI__TL_DRAG * CUI__TL_DRAG) st->moved = true;
     float t = cui__tle_t_at(f, f->mx);
     switch (st->mode) {
     case TL_SCRUB: {

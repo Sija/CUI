@@ -10687,6 +10687,28 @@ static void test_pinch_while_editing(void) {
         cui_input_key(ui, CUI_KEY_NONE, false, 0);
         CHECK_NEAR(a.keys[0].x, key, 0.01); CHECK_NEAR(a.clips[0].start, start, 0.01); CHECK_NEAR(a.clips[0].end, end, 0.01);
         cui_destroy(ui);
+
+        /* a pinch before it is a drag: it does not become one by the zoom, and its first points count at the scale they had */
+        ui = new_ctx();
+        a = (pinch_edit){ .keys = { { .x = 3 } }, .clips = { { .start = 3, .end = 5, .offset = 1 } }, .view = { .start = 2, .end = 8 } };
+        run(ui, build_pinch_edit, &a, 4);
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_pinch_edit, &a, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_pinch_edit, &a, 1);
+        const float zoom = in ? 4 : 0.8f;
+        cui_input_mouse_move(ui, x + 2.5f, y);
+        run(ui, build_pinch_edit, &a, 1);
+        cui_input_pinch(ui, zoom);
+        run(ui, build_pinch_edit, &a, 2);
+        CHECK(a.keys[0].x == 3 && a.clips[0].start == 3 && a.clips[0].end == 5);
+        const float scale = (a.view.end - a.view.start) / w, d = 2.5f * 6 / w + 20 * scale;
+        cui_input_mouse_move(ui, x + 22.5f, y);
+        run(ui, build_pinch_edit, &a, 2);
+        CHECK_NEAR(a.keys[0].x, part ? 3 : 3 + d, 0.002);
+        CHECK_NEAR(a.clips[0].start, part == 1 || part == 2 ? 3 + d : 3, 0.002);
+        CHECK_NEAR(a.clips[0].end, part == 1 || part == 3 ? 5 + d : 5, 0.002);
+        cui_destroy(ui);
     }
 }
 
