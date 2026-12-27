@@ -580,7 +580,8 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
     const cui_input_event event = { .kind = CUI_INPUT_MOUSE_BUTTON, .button = b, .down = down };
     if (cui__input_handled(ui, &event)) return;
     cui__poke(ui);
-    if (down && !ui->mdown[b]) {
+    if (down && (!ui->mdown[b] || ui->mrelease_next[b])) {
+        ui->mrelease_next[b] = false;
         ui->mpressed[b] = true;
         if (b == CUI_MOUSE_LEFT) {
             ui->press_x = ui->mx; ui->press_y = ui->my;
@@ -603,6 +604,12 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
     if (!down && ui->mdown[b]) {
         ui->mreleased[b] = true;
         if (b == CUI_MOUSE_LEFT) { ui->release_x = ui->mx; ui->release_y = ui->my; }
+    }
+    if (!down && ui->mdown[b] && ui->mpressed[b]) {
+        /* a tap on a trackpad is over before a frame: what follows the held button must see it held once */
+        ui->mreleased[b] = false;
+        ui->mrelease_next[b] = true;
+        return;
     }
     ui->mdown[b] = down;
 }
@@ -1028,7 +1035,7 @@ cui_interact cui__interact(cui_ctx *ui, cui_id id, int flags) {
         if (flags & CUI_IF_FOCUSABLE) { ui->focus = id; ui->focus_visible = false; }
         else if (!(flags & CUI_IF_KEEP_FOCUS)) { ui->focus = 0; }
         if (ui->click_count >= 2) r.double_clicked = true;
-        if (click_on_press) {
+        if (click_on_press || ui->mrelease_next[CUI_MOUSE_LEFT]) {   /* a tap is a click in the frame that sees it */
             r.clicked = true;
             ui->active_clicked = true;
         }
@@ -1225,10 +1232,18 @@ void cui_end_frame(cui_ctx *ui) {
     if (ui->edit) cui__wake_in(ui, 0.53f - (float)fmod(ui->time - ui->caret_time, 0.53));
 
     /* clear per frame input */
+    if (ui->mreleased[0] && !ui->mdown[0]) { ui->active = 0; ui->active_clicked = false; }   /* free for a press right after a tap */
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
+    for (int i = 0; i < 3; i++) if (ui->mrelease_next[i]) {
+        ui->mrelease_next[i] = false;
+        if (!ui->mdown[i]) continue;   /* the window lost the focus meanwhile */
+        ui->mdown[i] = false;
+        ui->mreleased[i] = true;
+        cui__poke(ui);
+    }
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;
     ui->text_in[0] = 0;

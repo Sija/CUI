@@ -783,6 +783,57 @@ static void test_click_then_keys(void) {
     cui_destroy(ui);
 }
 
+typedef struct { float volume, hue; int step, clicks; cui_rect at[4]; } tap_ctx;
+
+static void build_taps(cui_ctx *ui, void *user) {
+    tap_ctx *t = user;
+    cui_column(ui, .pad = 20, .gap = 12, .width = CUI_PX(300)) {
+        cui_slider(ui, "Volume", &t->volume, 0, 100);
+        t->at[0] = cui_last_rect(ui);
+        cui_gradient_slider(ui, "Hue", &t->hue, 0, 100, .plain = true);
+        t->at[1] = cui_last_rect(ui);
+        cui_step_slider(ui, "Step", &t->step, 1, 5, .plain = true);
+        t->at[2] = cui_last_rect(ui);
+        if (cui_button(ui, "Button")) t->clicks++;
+        t->at[3] = cui_last_rect(ui);
+    }
+}
+
+/** Press and release before one frame, at a part of the width of a control. */
+static void tap_at(cui_ctx *ui, tap_ctx *t, int i, float part) {
+    cui_input_mouse_move(ui, t->at[i].x + t->at[i].w * part, t->at[i].y + t->at[i].h - 10);
+    run(ui, build_taps, t, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_taps, t, 1);
+}
+
+/** A tap on a trackpad is over before a frame: what follows the held button must see it too. */
+static void test_tap_between_frames(void) {
+    printf("interaction: a tap that is over before a frame moves a slider\n");
+    cui_ctx *ui = new_ctx();
+    tap_ctx t = { 0, 0, 1, 0, { { 0 } } };
+    run(ui, build_taps, &t, 3);
+    for (int i = 0; i < 2; i++) {
+        const float part = i ? 0.25f : 0.75f;
+        tap_at(ui, &t, 0, part);
+        CHECK_NEAR(t.volume, part * 100, 4);
+        tap_at(ui, &t, 1, part);
+        CHECK_NEAR(t.hue, part * 100, 6);
+        tap_at(ui, &t, 2, part);
+        CHECK(t.step == (i ? 2 : 4));
+        tap_at(ui, &t, 3, 0.5f);
+        CHECK(t.clicks == i + 1);
+    }
+    CHECK(cui_mouse_down(ui, CUI_MOUSE_LEFT) == false);
+    /* the button is up again: the slider does not follow the pointer */
+    tap_at(ui, &t, 0, 0.5f);
+    cui_input_mouse_move(ui, t.at[0].x + t.at[0].w * 0.9f, t.at[0].y + t.at[0].h - 10);
+    run(ui, build_taps, &t, 3);
+    CHECK_NEAR(t.volume, 50, 4);
+    cui_destroy(ui);
+}
+
 static void type(cui_ctx *ui, build_fn fn, void *u, const char *s) {
     cui_input_key(ui, CUI_KEY_NONE, false, 0);   /* typing happens without modifiers */
     cui_input_text(ui, s);
@@ -15154,6 +15205,7 @@ int main(void) {
     test_button_click();
     test_button_hover_after_idle();
     test_click_then_keys();
+    test_tap_between_frames();
     test_keyboard_nav();
     test_copy_button_focus();
     test_nav_highlight();
