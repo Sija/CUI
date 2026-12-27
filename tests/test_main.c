@@ -10423,6 +10423,16 @@ static void test_card_stack_interrupted(void) {
         CHECK(thrown == 0 && a.deck == 0);
         CHECK_NEAR(deck_card(ui, 0, &op), home, 0.5);
     }
+    /* back inside before the button goes up, though no frame saw it: that is a throw */
+    cui_input_mouse_move(ui, 400, 60); run(ui, build_deck, &a, 2);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_deck, &a, 1);
+    cui_input_mouse_move(ui, 500, 60); run(ui, build_deck, &a, 30);
+    cui_input_mouse_leave(ui); run(ui, build_deck, &a, 1);
+    cui_input_mouse_move(ui, 500, 60); cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    for (int f = 0; f < 60; f++) { run(ui, build_deck, &a, 1); thrown += a.thrown != 0; }
+    CHECK(thrown == 1 && a.deck == 1);
+    thrown = a.deck = 0;
+    run(ui, build_deck, &a, 60);
     /* a press on a card that springs back takes hold of it where it is */
     cui_input_mouse_move(ui, 400, 60); run(ui, build_deck, &a, 2);
     cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_deck, &a, 1);
@@ -10474,14 +10484,15 @@ static void test_card_stack_interrupted(void) {
     cui_destroy(ui);
 }
 
-typedef struct { int count, pressed; cui_id card[12]; bool scoped; } deck_button_ctx;
+typedef struct { int count, pressed; cui_id card[12]; bool scoped, tall; int visible; } deck_button_ctx;
 
 static void build_deck_buttons(cui_ctx *ui, void *user) {
     deck_button_ctx *a = user;
     cui_column(ui, .width = CUI_PX(200)) {
-        cui_card_stack_begin(ui, "deck", a->count, &(cui_card_stack_opts){ .width = CUI_PX(200), .height = 120 });
+        cui_card_stack_begin(ui, "deck", a->count, &(cui_card_stack_opts){ .width = CUI_PX(200), .height = 120, .visible = a->visible });
         for (int k = 0; k < a->count; k++) cui_card_stack_item(ui, k) {
             if (a->scoped) cui_push_focus_scope(ui, cui_make_id(ui, "card"), true);
+            if (a->tall) cui_gap(ui, 98);   /* down to the edge that shows under the card before it */
             if (cui_button(ui, "Open")) a->pressed = k;
             a->card[k] = cui_last_id(ui);
             if (a->scoped) cui_pop_focus_scope(ui);
@@ -10509,6 +10520,28 @@ static void test_card_stack_hidden(void) {
         for (int k = 0; k < 12; k++) if (cui_focused_id(ui) == a.card[k]) { if (k) covered++; else top++; }
     }
     CHECK(covered == 0 && top == 3);   /* in turn with the stack itself */
+    /* asked to, a control in a covered or hidden card takes neither the focus nor the key that comes with it */
+    for (int k = 1; k < 6; k += 4) {
+        const cui_id focused = cui_focused_id(ui);
+        cui_focus_id(ui, a.card[k]);
+        key(ui, build_deck_buttons, &a, CUI_KEY_ENTER, 0);
+        key(ui, build_deck_buttons, &a, CUI_KEY_ENTER, 0);
+        CHECK(a.pressed == (focused == a.card[0] ? 0 : -1) && cui_focused_id(ui) == focused);
+        a.pressed = -1;
+    }
+    /* a control in the edge of a covered card is held while that card is hidden: letting go does not click it */
+    cui_input_mouse_leave(ui); cui_focus_id(ui, 0);
+    run(ui, build_deck_buttons, &a, 2);
+    for (int hide = 0; hide < 2; hide++) {
+        a.tall = true; a.visible = 3; a.pressed = -1;
+        run(ui, build_deck_buttons, &a, 60);
+        cui_input_mouse_move(ui, 40, 134); run(ui, build_deck_buttons, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_deck_buttons, &a, 1);
+        if (hide) a.visible = 2;
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_deck_buttons, &a, 2);
+        CHECK(a.pressed == (hide ? -1 : 2));
+    }
+    a.tall = false; a.visible = 0;
     /* with a focus scope in every card, the one of the top card counts */
     cui_destroy(ui);
     ui = new_ctx();

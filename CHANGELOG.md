@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- Card stack: a thrown card no longer shows again for a frame, and it fades out while a new card fades in at the back. Cards beyond `visible` take no clicks, Tab stays on the top card, also when the covered ones hold a focus scope, and a drag that is interrupted, by the pointer leaving the window, a disabled stack or another page, throws nothing. See [Image compare and card stack](docs/components-more.md#image-compare-and-card-stack).
+- Card stack: a thrown card no longer shows again for a frame, and it fades out while a new card fades in at the back. Cards beyond `visible` take no clicks, Tab, the focus and the keys stay on the top card, also when the covered ones hold a focus scope, and a drag that is interrupted, by the pointer leaving the window, a disabled stack or another page, throws nothing. See [Image compare and card stack](docs/components-more.md#image-compare-and-card-stack).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 

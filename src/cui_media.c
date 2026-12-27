@@ -287,6 +287,7 @@ typedef struct {
     uint64_t frame;   /* the last one the stack was in */
 } cui__stack_state;
 
+#define CUI__STACK_NO_FOCUS 0xF0C5u   /* with the id of the stack, an id that no control has */
 struct cui_stack_build {
     cui_id id;
     int count, visible;
@@ -296,6 +297,7 @@ struct cui_stack_build {
     bool covered;      /* the card being built is not the top one */
     int focus_count;   /* and the controls in the focus order before it */
     cui_id focus_scope;   /* and the focus scope that was active before it */
+    cui_id focus, focus_request;   /* and what had the focus or was to get it, put away while the card is built */
     int result;
     struct cui_stack_build *prev;
 };
@@ -347,7 +349,7 @@ void cui_card_stack_begin(cui_ctx *ui, const char *id_str, int count, const cui_
         } else {
             st->dragging = false;
             /* let go out of sight, it goes back: nobody aimed that. The position may still be the last one seen */
-            bool away = st->away || ui->release_x < -1e5f;
+            bool away = (st->away && !ui->mouse_inside) || ui->release_x < -1e5f;
             if (!away && (fabsf(st->x.x) > b->w * 0.35f || fabsf(st->vel) > 900)) throw_dir = (st->x.x + st->vel * 0.1f) > 0 ? 1 : -1;
         }
     }
@@ -410,7 +412,13 @@ void cui_card_stack_item_begin(cui_ctx *ui, int depth) {
     float opacity = (1.0f - 0.12f * dd) * cui__clampf((float)b->visible - dd, 0, 1);   /* a card that comes into view fades in */
     if (top) opacity *= 1.0f - b->fade;
     cn->opacity = CUI_MAX(top ? 0.001f : 0, opacity);
+    cui_push_disabled(ui, depth >= b->visible);   /* a card that does not show does nothing, also in the frame that hides it */
     b->covered = !top;
+    if (b->covered) {
+        /* no control in it is the focused one, so no key reaches it. It is not 0, as some components take keys then */
+        b->focus = ui->focus; b->focus_request = ui->focus_next_request;
+        ui->focus = b->id ^ CUI__STACK_NO_FOCUS; ui->focus_next_request = 0;
+    }
     b->focus_count = ui->focus_count;
     b->focus_scope = ui->active_focus_scope;
     cui__open(ui, n);
@@ -419,8 +427,15 @@ void cui_card_stack_item_begin(cui_ctx *ui, int depth) {
 
 void cui_card_stack_item_end(cui_ctx *ui) {
     struct cui_stack_build *b = (struct cui_stack_build *)ui->building.card_stack;
-    if (b) cui_pop_id(ui);
+    if (b) { cui_pop_id(ui); cui_pop_disabled(ui); }
     if (b && b->covered) {
+        /* the focus goes back to what had it, unless a press in the card took it, or it is in here itself */
+        for (int i = b->focus_count; i < ui->focus_count; i++) {
+            if (ui->focus_order[i].id == b->focus) b->focus = 0;
+            if (ui->focus_order[i].id == b->focus_request) b->focus_request = 0;
+        }
+        ui->focus = ui->focus == (b->id ^ CUI__STACK_NO_FOCUS) ? b->focus : 0;
+        if (!ui->focus_next_request) ui->focus_next_request = b->focus_request;
         /* Tab stays on the top card, or in a focus scope outside the deck */
         ui->focus_count = b->focus_count;
         ui->active_focus_scope = b->focus_scope;
