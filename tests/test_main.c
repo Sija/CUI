@@ -17577,6 +17577,181 @@ static void test_sql_colors(void) {
     CHECK(code_has("c", "/*/ a */ if (x)", kw));
 }
 
+static int color_verts(cui_ctx *ui, cui_color want) {
+    const cui_draw_data *d = cui_get_draw_data(ui);
+    int n = 0;
+    for (int i = 0; i < d->vertex_count; i++) {
+        cui_color k = d->vertices[i].color;
+        if (k.r == want.r && k.g == want.g && k.b == want.b && k.a == want.a) n++;
+    }
+    return n;
+}
+
+static int code_color_verts(const char *lang, const char *src, cui_color want) {
+    cui_ctx *ui = new_ctx();
+    sqlc_ctx c = { src, lang };
+    run(ui, build_sqlc, &c, 2);
+    int n = color_verts(ui, want);
+    cui_destroy(ui);
+    return n;
+}
+
+/** HTML and XML highlighting across code block, code editor, diff viewer and blame view. */
+static void test_html_xml_colors(void) {
+    printf("syntax colors: HTML and XML\n");
+    cui_color kw = cui_oklch(0.52f, 0.20f, 305, 1);
+    cui_color ty = cui_oklch(0.52f, 0.11f, 200, 1);
+    cui_color sc = cui_oklch(0.52f, 0.14f, 150, 1);
+    cui_color cn = cui_oklch(0.58f, 0.16f, 50, 1);
+
+    /* single-line tags, attributes, strings, entities (including >12-byte names) and comments */
+    CHECK(code_has("html", "<p class=\"lead\">Hi &amp; bye</p>", kw));
+    CHECK(code_has("html", "<p class=\"lead\">Hi &amp; bye</p>", ty));
+    CHECK(code_has("html", "<p class=\"lead\">Hi &amp; bye</p>", sc));
+    CHECK(code_has("html", "<p class=\"lead\">Hi &amp; bye</p>", cn));
+    CHECK(code_has("html", "<p>&NonBreakingSpace;</p>", cn));
+    CHECK(code_has("html", "<p>&CounterClockwiseContourIntegral;</p>", cn));
+    CHECK(code_color_verts("html", "<p>a&b&amp;</p>", cn) == code_color_verts("html", "<p>a&b &amp;</p>", cn));
+    CHECK(code_has("xml", "<item ns:id='42'/>", kw));
+    CHECK(code_has("xml", "<item ns:id='42'/>", ty));
+    CHECK(code_has("xml", "<item ns:id='42'/>", sc));
+
+    /* multi-line tag, quoted attribute, comment and CDATA state */
+    CHECK(code_has("html", "<item\n  name=\"val\">", ty));
+    CHECK(code_has("html", "<item\n  name=\"val\">", sc));
+    CHECK(code_has("html", "<a title=\"line1\nline2\">", sc));
+    CHECK(code_color_verts("html", "<a title=\"line1\nline2\">", sc) >
+          code_color_verts("html", "<a title=\"line1\n\">", sc));
+    CHECK(code_color_verts("html", "<a title=\"first\n\tsecond\">", sc) >
+          code_color_verts("html", "<a title=\"first\n\t\">", sc));
+    CHECK(!code_has("html", "<!-- a\n<p> -->", kw));
+    CHECK(code_color_verts("xml", "<r><![CDATA[\"]]>\n<p/>\n</r>", kw) >
+          code_color_verts("xml", "<r><![CDATA[\"]]>\ntail\n</r>", kw));
+    CHECK(!code_has("xml", "<r><![CDATA[\"]]>\n<p/>\n</r>", sc));
+    CHECK(code_color_verts("xml", "<r><![CDATA[\n\t\"a > b\"\n]]><p/></r>", kw) >
+          code_color_verts("xml", "<r><![CDATA[\n\t\"a > b\"\n]]>tail</r>", kw));
+    CHECK(!code_has("xml", "<r><![CDATA[\n\t\"a > b\"\n]]><p/></r>", sc));
+
+    /* plain '<' before whitespace does not enter tag state across lines */
+    CHECK(code_has("html", "a < b\nit's text\n<p>tail</p>", kw));
+    CHECK(!code_has("html", "a < b\nit's text\n<p>tail</p>", sc));
+
+    /* leading spaces/tabs before visible text and lines with >256 tokens stay visible */
+    {
+        cui_ctx *cb1 = new_ctx(), *cb2 = new_ctx();
+        cui_begin_frame(cb1, 0.016f); cui_code_block(cb1, "c1", "<p> </p>", .lang = "html", .no_header = true); cui_end_frame(cb1);
+        cui_begin_frame(cb2, 0.016f); cui_code_block(cb2, "c2", "<p> Hello</p>", .lang = "html", .no_header = true); cui_end_frame(cb2);
+        CHECK(cui_get_draw_data(cb2)->vertex_count > cui_get_draw_data(cb1)->vertex_count);
+        cui_destroy(cb1); cui_destroy(cb2);
+
+        cb1 = new_ctx(); cb2 = new_ctx();
+        cui_begin_frame(cb1, 0.016f); cui_code_block(cb1, "ct1", "<!-- first\n\t -->", .lang = "html", .no_header = true); cui_end_frame(cb1);
+        cui_begin_frame(cb2, 0.016f); cui_code_block(cb2, "ct2", "<!-- first\n\tsecond -->", .lang = "html", .no_header = true); cui_end_frame(cb2);
+        CHECK(cui_get_draw_data(cb2)->vertex_count > cui_get_draw_data(cb1)->vertex_count);
+        cui_destroy(cb1); cui_destroy(cb2);
+
+        cb1 = new_ctx(); cb2 = new_ctx();
+        cui_begin_frame(cb1, 0.016f); cui_code_block(cb1, "cd1", "<r><![CDATA[\n  \n]]></r>", .lang = "xml", .no_header = true); cui_end_frame(cb1);
+        cui_begin_frame(cb2, 0.016f); cui_code_block(cb2, "cd2", "<r><![CDATA[\n  hello\n]]></r>", .lang = "xml", .no_header = true); cui_end_frame(cb2);
+        CHECK(cui_get_draw_data(cb2)->vertex_count > cui_get_draw_data(cb1)->vertex_count);
+        cui_destroy(cb1); cui_destroy(cb2);
+
+        char long1[1024], long2[1200];
+        long1[0] = 0;
+        for (int k = 0; k < 135; k++) strcat(long1, "w ");
+        snprintf(long2, sizeof long2, "%sTAILWORD", long1);
+        cb1 = new_ctx(); cb2 = new_ctx();
+        cui_set_viewport(cb1, 4000, 300, 1); cui_set_viewport(cb2, 4000, 300, 1);
+        cui_begin_frame(cb1, 0.016f); cui_code_block(cb1, "l1", long1, .lang = "html", .no_header = true); cui_end_frame(cb1);
+        cui_begin_frame(cb2, 0.016f); cui_code_block(cb2, "l2", long2, .lang = "html", .no_header = true); cui_end_frame(cb2);
+        CHECK(cui_get_draw_data(cb2)->vertex_count > cui_get_draw_data(cb1)->vertex_count);
+        cui_destroy(cb1); cui_destroy(cb2);
+    }
+
+    /* code editor carries multi-line HTML tag/attribute state */
+    {
+        char buf[128] = "<item\n  name=\"val\">";
+        cui_ctx *eu = new_ctx();
+        cui_begin_frame(eu, 0.016f); cui_code_editor(eu, "eh", buf, sizeof buf, .lang = "html", .height = 180); cui_end_frame(eu);
+        cui_begin_frame(eu, 0.016f); cui_code_editor(eu, "eh", buf, sizeof buf, .lang = "html", .height = 180); cui_end_frame(eu);
+        CHECK(has_color(eu, ty) && has_color(eu, sc));
+        cui_destroy(eu);
+    }
+
+    /* diff viewer preserves multi-line tag state and draws space-prefixed attribute continuations */
+    {
+        cui_ctx *du = new_ctx();
+        cui_begin_frame(du, 0.016f);
+        cui_diff_view(du, "dh", "<item\n  name=\"val\">", "<item\n  name=\"val\">", .language = "html", .no_fold = true, .height = 180);
+        cui_end_frame(du);
+        cui_begin_frame(du, 0.016f);
+        cui_diff_view(du, "dh", "<item\n  name=\"val\">", "<item\n  name=\"val\">", .language = "html", .no_fold = true, .height = 180);
+        cui_end_frame(du);
+        CHECK(has_color(du, ty) && has_color(du, sc));
+        cui_destroy(du);
+
+        cui_ctx *d1 = new_ctx(), *d2 = new_ctx();
+        cui_begin_frame(d1, 0.016f); cui_diff_view(d1, "ds1", "<a title=\"first\n  \">", "<a title=\"first\n  \">", .language = "html", .no_fold = true, .height = 180); cui_end_frame(d1);
+        cui_begin_frame(d1, 0.016f); cui_diff_view(d1, "ds1", "<a title=\"first\n  \">", "<a title=\"first\n  \">", .language = "html", .no_fold = true, .height = 180); cui_end_frame(d1);
+        cui_begin_frame(d2, 0.016f); cui_diff_view(d2, "ds2", "<a title=\"first\n  second\">", "<a title=\"first\n  second\">", .language = "html", .no_fold = true, .height = 180); cui_end_frame(d2);
+        cui_begin_frame(d2, 0.016f); cui_diff_view(d2, "ds2", "<a title=\"first\n  second\">", "<a title=\"first\n  second\">", .language = "html", .no_fold = true, .height = 180); cui_end_frame(d2);
+        CHECK(cui_get_draw_data(d2)->vertex_count > cui_get_draw_data(d1)->vertex_count);
+        cui_destroy(d1); cui_destroy(d2);
+    }
+
+    /* blame view preserves multi-line tag/CDATA state and scans past the 2000-byte cap and >256 tokens */
+    {
+        static const char *const blines[2] = { "<item", "  name=\"val\">" };
+        static const int bidx[3] = { 0, 0, 0 };
+        static const cui_blame_commit bcom[1] = { { "abc1234", "Dev", "init", 1700000000 } };
+        cui_ctx *bu = new_ctx();
+        cui_begin_frame(bu, 0.016f); cui_blame(bu, "bh", blines, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(bu);
+        cui_begin_frame(bu, 0.016f); cui_blame(bu, "bh", blines, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(bu);
+        CHECK(has_color(bu, ty) && has_color(bu, sc));
+        cui_destroy(bu);
+
+        static char long_attr[2400];
+        memcpy(long_attr, "<a title=\"", 10);
+        memset(long_attr + 10, 'x', 2200);
+        memcpy(long_attr + 2210, "\">", 3);
+        const char *llines_tag[2] = { long_attr, "<p>tail</p>" };
+        const char *llines_ctl[2] = { long_attr, "tail" };
+        cui_ctx *b1 = new_ctx(), *b0 = new_ctx();
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "blong1", llines_tag, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "blong1", llines_tag, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "blong0", llines_ctl, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b0);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "blong0", llines_ctl, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b0);
+        CHECK(color_verts(b1, kw) > color_verts(b0, kw));
+        cui_destroy(b1); cui_destroy(b0);
+
+        static char many_tok[1024];
+        int mp = 0;
+        memcpy(many_tok + mp, "<a", 2); mp += 2;
+        for (int k = 0; k < 100; k++) { memcpy(many_tok + mp, " k=\"v\"", 6); mp += 6; }
+        memcpy(many_tok + mp, ">", 2);
+        const char *mlines_tag[2] = { many_tok, "<p>tail</p>" };
+        const char *mlines_ctl[2] = { many_tok, "tail" };
+        b1 = new_ctx(); b0 = new_ctx();
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "bmany1", mlines_tag, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "bmany1", mlines_tag, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "bmany0", mlines_ctl, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b0);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "bmany0", mlines_ctl, bidx, 2, bcom, 1, .lang = "html", .height = 180); cui_end_frame(b0);
+        CHECK(color_verts(b1, kw) > color_verts(b0, kw));
+        cui_destroy(b1); cui_destroy(b0);
+
+        static const char *const clines_tag[3] = { "<r><![CDATA[", "  \"quote", "]]><p/></r>" };
+        static const char *const clines_ctl[3] = { "<r><![CDATA[", "  \"quote", "]]>tail</r>" };
+        b1 = new_ctx(); b0 = new_ctx();
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "bcdata1", clines_tag, bidx, 3, bcom, 1, .lang = "xml", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b1, 0.016f); cui_blame(b1, "bcdata1", clines_tag, bidx, 3, bcom, 1, .lang = "xml", .height = 180); cui_end_frame(b1);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "bcdata0", clines_ctl, bidx, 3, bcom, 1, .lang = "xml", .height = 180); cui_end_frame(b0);
+        cui_begin_frame(b0, 0.016f); cui_blame(b0, "bcdata0", clines_ctl, bidx, 3, bcom, 1, .lang = "xml", .height = 180); cui_end_frame(b0);
+        CHECK(color_verts(b1, kw) > color_verts(b0, kw));
+        CHECK(!has_color(b1, sc));
+        cui_destroy(b1); cui_destroy(b0);
+    }
+}
+
 /* ---- calendar: months and years ---- */
 /* the draw without texture coordinates, which depend on the order glyphs entered the atlas */
 static uint64_t shape_hash(cui_ctx *ui) {
@@ -20241,6 +20416,7 @@ int main(void) {
     test_date_math();
     test_strings();
     test_sql_colors();
+    test_html_xml_colors();
     test_calendar_years();
     test_date_picker_reopens_on_days();
     test_date_picker_popup_width();
