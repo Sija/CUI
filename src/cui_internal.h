@@ -664,7 +664,8 @@ struct cui_ctx {
     bool input_this_frame;
     struct {                        /* cui_input_scroll_phase */
         cui_scroll_phase phase;
-        float way;                  /* how far the fingers have scrolled since they came down, in lines, while they move no row */
+        cui_vec2 way;               /* how far the fingers scrolled since they came down, in lines, until that decides */
+        bool decided;               /* the direction is known: only that moment gives them to a row */
         cui_id owner;               /* the swipe row they move: until they come down again nothing else scrolls */
     } trackpad;
 

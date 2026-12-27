@@ -609,7 +609,7 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
 
 void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
     if (phase == ui->trackpad.phase) return;
-    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = 0; }
+    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = (cui_vec2){ 0, 0 }; ui->trackpad.decided = false; }
     ui->trackpad.phase = phase;
     cui__poke(ui);
 }
@@ -860,10 +860,15 @@ float cui__take_vertical_wheel(cui_ctx *ui, cui_id id) {
     return delta;
 }
 
-/** Whether a sideways scroll may move a row: not the momentum of an earlier one, nor fingers that have begun to
- * scroll something else, when they drift or a row comes under the pointer. The first few points decide nothing. */
-static bool cui__scroll_swipes(const cui_ctx *ui) {
-    return ui->scroll_dx != 0 && ui->trackpad.phase != CUI_SCROLL_MOMENTUM && ui->trackpad.way < 0.15f;
+/** Whether this scroll goes sideways, so a row may take it. A wheel tells with each event. Fingers tell once, by
+ * the first few points together: they often come down with a point the other way. */
+static bool cui__scroll_swipes(cui_ctx *ui) {
+    if (ui->trackpad.phase == CUI_SCROLL_WHEEL) return fabsf(ui->scroll_dx) > fabsf(ui->scroll_dy);
+    if (ui->trackpad.phase == CUI_SCROLL_MOMENTUM || ui->trackpad.decided) return false;
+    cui_vec2 *way = &ui->trackpad.way;
+    way->x += ui->scroll_dx; way->y += ui->scroll_dy;
+    ui->trackpad.decided = fabsf(way->x) + fabsf(way->y) > 0.1f;
+    return ui->trackpad.decided && fabsf(way->x) > fabsf(way->y);
 }
 
 /** Resolve pointer hits against the previous layout, and choose the deepest compatible wheel target
@@ -876,13 +881,11 @@ static void cui__compute_hot(cui_ctx *ui) {
     /* the wheel goes to the innermost scroll area that can move that way, so a
      * sideways strip (tabs, a board) inside a page does not swallow the page scroll */
     bool shift = (ui->mods & CUI_MOD_SHIFT) != 0;
+    bool swipes = cui__scroll_swipes(ui);
     /* by the larger axis: a trackpad's vertical swipe drifts a little sideways, and that drift
      * must not hand the swipe to a code block or other sideways strip under the pointer */
-    bool want_x = (ui->scroll_dx != 0 && fabsf(ui->scroll_dx) >= fabsf(ui->scroll_dy)) || (shift && ui->scroll_dy != 0);
+    bool want_x = swipes || (ui->scroll_dx != 0 && fabsf(ui->scroll_dx) >= fabsf(ui->scroll_dy)) || (shift && ui->scroll_dy != 0);
     bool want_y = ui->scroll_dy != 0 && !want_x;
-    const bool fingers = ui->trackpad.phase == CUI_SCROLL_FINGERS;
-    bool swipes = want_x && cui__scroll_swipes(ui);
-    if (fingers) ui->trackpad.way += fabsf(ui->scroll_dx) + fabsf(ui->scroll_dy);
     uint32_t wheel = !shift && ui->scroll_dy != 0
         ? (ui->scroll_dy > 0 ? CUI_HIT_WHEEL_UP : CUI_HIT_WHEEL_DOWN) : 0;
     for (int i = ui->prev_hit_count - 1; i >= 0; i--) {
@@ -892,7 +895,7 @@ static void cui__compute_hot(cui_ctx *ui) {
         /* the row under the pointer, not one below a popover */
         if (!fits && swipes && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
             ui->scroll_target = h->id; fits = true;
-            if (fingers) ui->trackpad.owner = h->id;
+            if (ui->trackpad.phase == CUI_SCROLL_FINGERS) { ui->trackpad.owner = h->id; ui->scroll_dx = ui->trackpad.way.x; }
         }
         if (!fits && (h->flags & wheel)) {
             if (want_x) {

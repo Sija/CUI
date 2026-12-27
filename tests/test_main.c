@@ -2760,6 +2760,31 @@ static void test_swipe_neighbors(void) {
     cui_destroy(ui);
 }
 
+/** Fingers rarely come down straight: the first few points together tell where a swipe goes. */
+static void test_swipe_direction(void) {
+    printf("swipe actions: a swipe that starts crooked goes where its first points lead together\n");
+    static const struct { cui_vec2 first[2], rest; float offset; } swipes[] = {   /* in points */
+        { { { -2, 0 }, { -1, -4 } }, { -1, -2 }, 0 },      /* down the page, after a sideways start */
+        { { { -2, 0 }, { -1, -4 } }, { -9, 0 }, 0 },       /* and later sideways: it still belongs to the page */
+        { { { 0, -1 }, { -2, 0 } }, { -9, 0 }, -47 },      /* sideways, after a start downwards */
+        { { { -3, 0 }, { -1, -2 } }, { -9, 0 }, -49 },     /* the event that decides leans down */
+    };
+    for (int i = 0; i < 4; i++) {
+        swipe_mark_ctx a;
+        cui_ctx *ui = swipe_mark_open(&a);
+        cui_input_mouse_move(ui, a.row.x + a.row.w - 20, a.row.y + a.row.h / 2);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        for (int k = 0; k < 7; k++) {
+            cui_vec2 d = k < 2 ? swipes[i].first[k] : swipes[i].rest;
+            cui_input_scroll(ui, d.x / 44, d.y / 44);
+            run(ui, build_swipe_mark, &a, 1);
+        }
+        CHECK_NEAR(swipe_offset(ui, &a), swipes[i].offset, 1.01);
+        cui_destroy(ui);
+    }
+}
+
 /** The moments between two gestures: a lift just as the row closes, a new touch before the next frame, another row. */
 static void test_swipe_handover(void) {
     printf("swipe actions: a lift as the row closes, a touch again within a frame, and one open row at a time\n");
@@ -15653,6 +15678,7 @@ int main(void) {
     test_swipe_fingers();
     test_swipe_flick();
     test_swipe_neighbors();
+    test_swipe_direction();
     test_swipe_handover();
     test_swipe_in_board();
     test_press_in_board();
