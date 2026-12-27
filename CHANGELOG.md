@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- A tap on a trackpad, or any press that is let go before the next frame, moves a slider to where it was tapped, as a slower click does. Sliders and other controls that follow the held button often ignored it. See [Input reference](docs/integration.md#input-reference).
+- A tap on a trackpad, or any press that is let go before the next frame, moves a slider to where it was tapped, as a slower click does. Sliders and other controls that follow the held button often ignored it. A press that follows at once waits until a frame has seen the last release, so each control sees its own press end. A touch that Android or iOS cancels clicks nothing. See [Input reference](docs/integration.md#input-reference).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
