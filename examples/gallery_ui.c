@@ -106,10 +106,15 @@ static void sidebar(cui_ctx *ui, gallery *g, bool drawer) {
             }
         }
         cui_column(ui, .gap = 12, .pad = 8) {
-            const char *modes[2] = { "Light", "Dark" };
-            const char *mode_icons[2] = { CUI_ICON_SUN, CUI_ICON_MOON };
-            int mode = cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;
-            if (cui_segmented(ui, "theme", modes, 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) toggle_theme(ui);
+            /* "System" shows while it is the choice, so that a click on the theme in use is a change too.
+             * Three labels do not fit here: then there are only icons */
+            const char *modes[3] = { gallery_system_theme ? "" : "Light", gallery_system_theme ? "" : "Dark", "" };
+            const char *mode_icons[3] = { CUI_ICON_SUN, CUI_ICON_MOON, CUI_ICON_MONITOR };
+            int mode = gallery_system_theme ? 2 : cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;
+            if (cui_segmented(ui, "theme", modes, gallery_system_theme ? 3 : 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) {
+                gallery_system_theme = false;
+                cui_set_theme(ui, mode ? CUI_THEME_DARK : CUI_THEME_LIGHT);
+            }
             cui_row(ui, .justify = CUI_JUSTIFY_BETWEEN) {
                 for (int a = 0; a < CUI_ACCENT_COUNT; a++) {
                     static const unsigned hex[CUI_ACCENT_COUNT] = { 0x555555, 0x7747ff, 0x0562ef, 0x00864b, 0xf3ad20, 0xc25300, 0xd1403a, 0xd23286 };

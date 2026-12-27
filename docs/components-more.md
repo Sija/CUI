@@ -121,7 +121,7 @@ if (cui_theme_toggle(ui)) {                 /* one icon button with a sun or a m
 }
 ```
 
-Light and dark are applied for you. "System" (mode 2) is yours to apply: `cui_app_follow_system_theme` follows the setting of the system, and stops when another choice is made. Without `cui_app`, read the setting yourself and call `cui_set_theme`.
+Light and dark are applied for you. "System" (mode 2) is yours to apply: `cui_app_follow_system_theme` follows the setting of the system, and stops when another choice is made. `NULL` is the running app: pass your `cui_app` when more than one is open. Without `cui_app`, read the setting yourself and call `cui_set_theme`.
 
 `cui_theme_switcher` returns true on the frame the choice changes. `mode` is your `int`: 0 is light, 1 is dark and 2 is system. The switcher writes the new choice into it. Unless it is 2, it follows the theme in use, also when that is set elsewhere, such as by the toggle or a shortcut. When you set the theme yourself while the choice is "system", stop following and set `mode` to 0 or 1. Pass `false` as the last argument to leave the system choice out. `cui_theme_toggle` needs no variable: it reads the current theme, flips it on a click and returns true on that frame. Both use a fixed internal id, so a second switcher or toggle in the same id scope needs a `cui_id_scope` around it.
 

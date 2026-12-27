@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- Theme switcher: it shows the theme in use also when that is set elsewhere, such as by `cui_theme_toggle` or a shortcut. The docs show how to apply its "system" choice, and the gallery does. See [Theme switcher and toggle](docs/components-more.md#theme-switcher-and-toggle).
+- Theme switcher: it shows the theme in use also when that is set elsewhere, such as by `cui_theme_toggle` or a shortcut. The docs show how to apply its "system" choice, and the gallery app does (on the docs site the page itself sets the theme). See [Theme switcher and toggle](docs/components-more.md#theme-switcher-and-toggle).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
