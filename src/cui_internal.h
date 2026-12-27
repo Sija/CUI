@@ -484,6 +484,11 @@ enum { CUI__VERTICAL_WHEEL_STATE = 0x57484559u };
 typedef struct { uint64_t frame; float delta; } cui__vertical_wheel;
 float cui__take_vertical_wheel(cui_ctx *ui, cui_id id);
 
+/* The wheel moves the page under the pointer: what comes there meanwhile must not take the rest of the scroll. */
+enum { CUI__SCROLL_AREAS = CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y | CUI_HIT_WHEEL_UP | CUI_HIT_WHEEL_DOWN | CUI_HIT_SWIPE | CUI_HIT_WHEEL_X };
+#define CUI__SCROLL_REST 0.5     /* a wheel that rests this many seconds, a pointer that moves or a click starts another scroll */
+bool cui__scroll_reaches(cui_ctx *ui, cui_id id);   /* whether the area was under the pointer when this scroll began */
+
 typedef struct cui_interact {
     bool hovered, pressed, clicked, right_clicked, double_clicked, focused, active, released, keyboard_activate;
     bool focus_visible;
@@ -673,6 +678,12 @@ struct cui_ctx {
         uint64_t lift;              /* the frame that sees the fingers lift before they decided: way has all they did */
         cui_id owner;               /* the swipe row they move: until they come down again nothing else scrolls */
     } trackpad;
+
+    struct {                        /* one scroll, from its first event on */
+        cui_id areas[16]; int count; /* what was under the pointer when it began; more than fit: anything may take it */
+        double last;                /* its last event so far, */
+        float x, y; int mods;       /* with the pointer and the modifiers at that time */
+    } scroll;
 
     /* theme */
     cui_theme theme;
