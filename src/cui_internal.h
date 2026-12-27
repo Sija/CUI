@@ -666,7 +666,7 @@ struct cui_ctx {
     bool input_this_frame;
     struct {                        /* cui_input_scroll_phase */
         cui_scroll_phase phase;
-        cui_vec2 way;               /* how far the fingers scrolled since they came down, in lines, until that decides */
+        cui_vec2 way;               /* where the scroll goes, in lines: a wheel by this frame, fingers by how far they went until that decided */
         cui_vec2 held;              /* what of that nothing has got yet: a row under the pointer may take it */
         bool decided;               /* the direction is known: only that moment gives them to a row */
         bool claimed;               /* in this frame a row took them: one swipe begins */
