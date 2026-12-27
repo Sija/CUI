@@ -19655,6 +19655,14 @@ static void build_sb(cui_ctx *ui, void *u) {
                     }
                 }
             }
+        } else if (s->kind == 7) {   /* sibling divider overlapping the scroll viewport's left edge by 2 px */
+            cui_draw_rect(ui, (cui_rect){ 7, 0, 3, 300 }, CUI_CORNERS(0), (cui_color){ 200, 200, 200, 255 });
+            cui_scroll(ui, .id = "list", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL) {
+                for (int i = 0; i < 60; i++) {
+                    snprintf(buf, sizeof buf, "Row %d quick brown fox", i);
+                    cui_label(ui, buf);
+                }
+            }
         } else {
             cui_scroll(ui, .id = "list", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL, .fade_edges = (s->kind == 5)) {
                 for (int i = 0; i < 60; i++) {
@@ -19689,7 +19697,7 @@ static void test_sw_scroll_blit(void) {
         unsigned char *A = malloc((size_t)W * H * 4);
         unsigned char *B = malloc((size_t)W * H * 4);
         CHECK(A && B);
-        for (int kind = 0; kind <= 6; kind++) {
+        for (int kind = 0; kind <= 7; kind++) {
             inc_a = cui_sw_create(); inc_b = cui_sw_create();
             cui_sw_set_threads(inc_a, 1);
             cui_sw_set_threads(inc_b, 1);
@@ -19742,7 +19750,7 @@ static void test_sw_scroll_blit(void) {
             CHECK(mismatches == 0);
             CHECK(!trailing_empty);
             if (kind == 0) CHECK(consec_hints > 0);
-            if (kind <= 2 || kind == 5) CHECK(moved > 0);
+            if (kind <= 2 || kind == 5 || kind == 7) CHECK(moved > 0);
             if (kind == 4) CHECK(any_hints == 0);
             cui_destroy(ui);
             cui_sw_destroy(inc_a); cui_sw_destroy(inc_b);
