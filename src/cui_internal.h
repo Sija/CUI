@@ -674,6 +674,7 @@ struct cui_ctx {
         bool claimed;               /* in this frame a row or a carousel took them: one swipe begins */
         uint64_t lift;              /* the frame that sees the fingers lift before they decided: way has all they did */
         cui_id owner;               /* the swipe row or carousel they move: until they come down again nothing else scrolls */
+        cui_id cancelled;           /* the row or carousel whose swipe the system took away before this frame */
     } trackpad;
 
     /* theme */

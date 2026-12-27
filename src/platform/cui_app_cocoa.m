@@ -168,7 +168,7 @@ static cui_key cui__mac_key(NSEvent *e) {
     cui_input_scroll_phase(self.app->ui, e.momentumPhase != NSEventPhaseNone ? CUI_SCROLL_MOMENTUM
                                          : e.phase != NSEventPhaseNone ? CUI_SCROLL_FINGERS : CUI_SCROLL_WHEEL);
     cui_input_scroll(self.app->ui, dx, dy);
-    if (lift) cui_input_scroll_phase(self.app->ui, CUI_SCROLL_MOMENTUM);
+    if (lift) cui_input_scroll_phase(self.app->ui, e.phase & NSEventPhaseCancelled ? CUI_SCROLL_CANCELLED : CUI_SCROLL_MOMENTUM);
 }
 
 - (void)cursorUpdate:(NSEvent *)e { (void)e; }

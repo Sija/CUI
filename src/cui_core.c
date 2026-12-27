@@ -557,6 +557,7 @@ void cui_input_mouse_leave(cui_ctx *ui) {
     if (cui__input_handled(ui, &event)) return;
     ui->mouse_inside = false;
     ui->mx = ui->my = -1e6f;
+    ui->trackpad.held = (cui_vec2){ 0, 0 };   /* held back for what was under the pointer, not for where it comes back */
     cui__poke(ui);
 }
 
@@ -618,13 +619,17 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
 }
 
 void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
+    const cui_input_event event = { .kind = CUI_INPUT_SCROLL_PHASE, .phase = phase };
+    if (cui__input_handled(ui, &event)) return;
     if (phase == ui->trackpad.phase) return;
-    if (phase == CUI_SCROLL_MOMENTUM && ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) {
+    if (phase == CUI_SCROLL_CANCELLED) {
+        ui->trackpad.cancelled = ui->trackpad.owner;
+        phase = CUI_SCROLL_MOMENTUM;
+    } else if (phase == CUI_SCROLL_MOMENTUM && ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) {
         ui->trackpad.way.x += ui->scroll_dx; ui->trackpad.way.y += ui->scroll_dy;   /* a flick can be over before a frame saw it */
         ui->trackpad.lift = ui->frame + 1;
     }
     if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = (cui_vec2){ 0, 0 }; ui->trackpad.decided = ui->trackpad.passed = false; }
-    if (!ui->mouse_inside) ui->trackpad.held = (cui_vec2){ 0, 0 };   /* else the next frame hands them on */
     ui->trackpad.phase = phase;
     cui__poke(ui);
 }
@@ -1283,6 +1288,7 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
+    ui->trackpad.cancelled = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;
