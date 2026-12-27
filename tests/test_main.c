@@ -2785,6 +2785,82 @@ static void test_swipe_direction(void) {
     }
 }
 
+/** A lift is no rest, may come before a frame saw the fingers, and ends what one swipe can choose. */
+static void test_swipe_lift(void) {
+    printf("swipe actions: flicks that end within a frame or a frame late, and one action from one swipe\n");
+    swipe_mark_ctx a;
+    cui_ctx *ui = swipe_mark_open(&a);
+    const float x = a.row.x + a.row.w - 20, y = a.row.y + a.row.h / 2;
+    cui_input_mouse_move(ui, x, y);
+    run(ui, build_swipe_mark, &a, 1);
+    /* down, a flick, up and the first of the momentum, all before the next frame */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    cui_input_scroll(ui, -60 / 44.0f, 0);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    swipe_scroll(ui, &a, -10, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+    CHECK(a.result == -1);
+    cui_destroy(ui);
+    /* the same flick, lifted with its last movement and a frame after it */
+    for (int late = 0; late < 2; late++) {
+        ui = swipe_mark_open(&a);
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        swipe_scroll(ui, &a, -6.67f, 9);
+        cui_input_scroll(ui, -6.67f / 44, 0);
+        if (late) run(ui, build_swipe_mark, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        run(ui, build_swipe_mark, &a, 60);
+        CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+        cui_destroy(ui);
+    }
+    /* a click on an action while the fingers hold the row, and then they go on */
+    ui = swipe_mark_open(&a);
+    cui_input_mouse_move(ui, x, y);
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -20, 8);
+    click_at(ui, build_swipe_mark, &a, x, y);
+    CHECK(a.result == 101);
+    a.result = -1;
+    swipe_scroll(ui, &a, -60, 20);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK(a.result == -1);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    cui_destroy(ui);
+}
+
+/** A long drag runs its action where it is let go in the window, and nothing outside it. */
+static void test_swipe_outside(void) {
+    printf("swipe actions: a long drag that is let go outside the window\n");
+    for (int where = 0; where < 5; where++) {   /* inside, left it, beyond two edges, back inside */
+        swipe_mark_ctx a;
+        cui_ctx *ui = swipe_mark_open(&a);
+        const float y = a.row.y + a.row.h / 2, end = a.row.x + 5;
+        cui_input_mouse_move(ui, a.row.x + a.row.w - 20, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_move(ui, a.row.x + a.row.w / 2, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_move(ui, end, y);
+        run(ui, build_swipe_mark, &a, 1);
+        if (where == 1 || where == 4) cui_input_mouse_leave(ui);
+        if (where == 2) cui_input_mouse_move(ui, -5, y);
+        if (where == 3) cui_input_mouse_move(ui, end, -5);
+        run(ui, build_swipe_mark, &a, 1);
+        if (where == 4) cui_input_mouse_move(ui, end, y);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_swipe_mark, &a, 60);
+        const bool runs = where == 0 || where == 4;
+        CHECK(a.result == (runs ? 100 : -1));
+        CHECK_NEAR(swipe_offset(ui, &a), runs ? 0 : -swipe_reveal(ui), 1.01);
+        cui_destroy(ui);
+    }
+}
+
 /** The moments between two gestures: a lift just as the row closes, a new touch before the next frame, another row. */
 static void test_swipe_handover(void) {
     printf("swipe actions: a lift as the row closes, a touch again within a frame, and one open row at a time\n");
@@ -15679,6 +15755,8 @@ int main(void) {
     test_swipe_flick();
     test_swipe_neighbors();
     test_swipe_direction();
+    test_swipe_lift();
+    test_swipe_outside();
     test_swipe_handover();
     test_swipe_in_board();
     test_press_in_board();

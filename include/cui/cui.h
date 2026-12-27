@@ -1565,10 +1565,10 @@ CUI_API bool cui_user_menu_begin(cui_ctx *ui, const char *name, const cui_user_m
 CUI_API void cui_user_menu_end(cui_ctx *ui);
 
 /* Swipe actions: drag a row sideways (or swipe on a trackpad) to reveal
- * actions behind it. A long swipe triggers the first action. The actions fill
- * the row up to its edges: put rows in a clipping box without padding for a
- * list whose actions reach the frame. The row content
- * goes between begin and end; end returns the chosen action: 0..left_count-1
+ * actions behind it. A long swipe triggers the first action, unless a drag is
+ * let go outside the window. The actions fill the row up to its edges: put rows
+ * in a clipping box without padding for a list whose actions reach the frame.
+ * The row content goes between begin and end; end returns the chosen action: 0..left_count-1
  * for left actions, 100 + i for right actions, or -1. */
 typedef struct cui_swipe_action { const char *icon; const char *label; cui_tone tone; } cui_swipe_action;
 CUI_API void cui_swipe_item_begin(cui_ctx *ui, const char *id, const cui_swipe_action *left, int left_count,

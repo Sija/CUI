@@ -696,6 +696,7 @@ typedef struct {
     cui__swipe_state *st;
     cui__swipe_side left, right;
     float full;              /* width of the row */
+    bool outside;            /* a drag has left the window: letting go there runs nothing */
     int result;
 } cui__swipe;
 
@@ -728,7 +729,7 @@ static float cui__swipe_reveal(cui_ctx *ui, cui__swipe *s, float x) {
 /** Whether letting go here runs the first action. */
 static bool cui__swipe_far(cui_ctx *ui, cui__swipe *s, float x) {
     float reveal = cui__swipe_reveal(ui, s, x);
-    return reveal > 0 && fabsf(x) > CUI_MAX(s->full * 0.6f, reveal * 1.2f);
+    return !s->outside && reveal > 0 && fabsf(x) > CUI_MAX(s->full * 0.6f, reveal * 1.2f);
 }
 
 static void cui__swipe_start(cui__swipe *s, cui__swipe_mode mode) {
@@ -780,6 +781,7 @@ static void cui__swipe_drag(cui_ctx *ui, cui__swipe *s) {
     }
     if (st->mode == CUI__SWIPE_DRAG) {
         float raw = seen ? at - st->grab : st->raw;
+        s->outside = ui->mdown[0] ? cui__pointer_outside(ui) : ui->release_outside;
         if (ui->mdown[0]) ui->active = s->fid;
         if (ui->mdown[0] || raw != st->raw) cui__swipe_move(ui, s, raw);   /* it lands where it was let go */
         if (!ui->mdown[0]) cui__swipe_release(ui, s);
@@ -789,17 +791,25 @@ static void cui__swipe_drag(cui_ctx *ui, cui__swipe *s) {
 /** Two fingers on a trackpad, or a wheel that goes sideways. */
 static void cui__swipe_scroll(cui_ctx *ui, cui__swipe *s) {
     cui__swipe_state *st = s->st;
-    bool fingers = ui->trackpad.phase == CUI_SCROLL_FINGERS;
+    bool moved = false;
     if (ui->scroll_target == s->id && ui->scroll_dx != 0 && st->mode != CUI__SWIPE_DRAG && !cui_is_disabled(ui)) {
-        if (st->mode == CUI__SWIPE_REST) cui__swipe_start(s, CUI__SWIPE_SCROLL);
-        cui__swipe_move(ui, s, st->raw + ui->scroll_dx * CUI__SWIPE_LINE / ui->building.zoom);
+        /* a swipe that chose an action is over, also while the fingers go on */
+        if (st->mode == CUI__SWIPE_REST && (!ui->trackpad.owner || ui->trackpad.claimed)) cui__swipe_start(s, CUI__SWIPE_SCROLL);
+        if (st->mode == CUI__SWIPE_SCROLL) {
+            cui__swipe_move(ui, s, st->raw + ui->scroll_dx * CUI__SWIPE_LINE / ui->building.zoom);
+            st->last_scroll = ui->time;
+            moved = true;
+        }
         ui->scroll_dx = 0;
-        st->last_scroll = ui->time;
-    } else if (st->mode == CUI__SWIPE_SCROLL) cui__swipe_move(ui, s, st->raw);   /* resting fingers lose their speed */
+    }
     if (st->mode != CUI__SWIPE_SCROLL) return;
     /* the fingers hold the row until they lift; a wheel only stops coming */
-    if (ui->trackpad.owner ? ui->trackpad.owner != s->id || !fingers : ui->time - st->last_scroll > 0.14) cui__swipe_release(ui, s);
-    else if (!ui->trackpad.owner) cui__wakeup_after(ui, 0.16f);
+    if (ui->trackpad.owner ? ui->trackpad.owner != s->id || ui->trackpad.phase != CUI_SCROLL_FINGERS : ui->time - st->last_scroll > 0.14) {
+        cui__swipe_release(ui, s);
+        return;
+    }
+    if (!moved) cui__swipe_move(ui, s, st->raw);   /* resting fingers lose their speed, but a lift is no rest */
+    if (!ui->trackpad.owner) cui__wakeup_after(ui, 0.16f);
 }
 
 /** Let go of, the row settles where it belongs and never swings past it. */

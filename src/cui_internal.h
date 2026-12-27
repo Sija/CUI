@@ -422,6 +422,7 @@ void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags);
 void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r);
 /* The screen pointer in the layout space of wheel area `id`, using its last paint transform. */
 cui_vec2 cui__wheel_point(cui_ctx *ui, cui_id id);
+bool cui__pointer_outside(cui_ctx *ui);   /* of the window: it left, or a drag is followed beyond the edge */
 /* A horizontal-time chart supplies the default for its hovered region. */
 typedef enum { CUI__CHART_ROWS, CUI__CHART_PAN, CUI__CHART_ZOOM } cui__chart_action;
 cui__chart_action cui__chart_wheel(cui_ctx *ui, bool rows);
@@ -641,6 +642,7 @@ struct cui_ctx {
     bool mouse_inside;
     bool mdown[3], mpressed[3], mreleased[3];
     float press_x, press_y, release_x, release_y;   /* where the left button was last pressed and released */
+    bool release_outside;                           /* and whether that was outside the window */
     int click_count;
     double last_click_time;
     float last_click_x, last_click_y;
@@ -666,6 +668,8 @@ struct cui_ctx {
         cui_scroll_phase phase;
         cui_vec2 way;               /* how far the fingers scrolled since they came down, in lines, until that decides */
         bool decided;               /* the direction is known: only that moment gives them to a row */
+        bool claimed;               /* in this frame a row took them: one swipe begins */
+        uint64_t lift;              /* the frame that sees the fingers lift before they decided: way has all they did */
         cui_id owner;               /* the swipe row they move: until they come down again nothing else scrolls */
     } trackpad;
 
