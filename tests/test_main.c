@@ -3025,6 +3025,66 @@ static void test_swipe_handover(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int slide; float value; cui_id photos, tape; cui_rect row; } swipe_among_ctx;
+
+static void build_swipe_among(cui_ctx *ui, void *user) {
+    swipe_among_ctx *a = user;
+    static const cui_swipe_action right[] = { { CUI_ICON_ARCHIVE, "Archive", CUI_TONE_INFO }, { CUI_ICON_TRASH_2, "Delete", CUI_TONE_DANGER } };
+    cui_column(ui, .width = CUI_FILL) {
+        cui_carousel(ui, "photos", 3, &a->slide, .height = 60, .no_arrows = true)
+            for (int i = 0; i < 3; i++) cui_carousel_slide(ui) cui_text(ui, "photo");
+        a->photos = cui_last_id(ui);
+        cui_ruler_slider(ui, "Level", &a->value, 0, 100);
+        a->tape = cui_last_id(ui);
+        cui_swipe_item_begin(ui, "row", NULL, 0, right, 2);
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(20), .bg = (cui_color){ 1, 2, 3, 255 }) {}
+        cui_swipe_item_end(ui);
+        a->row = cui_get_rect(ui, cui_make_id(ui, "row"));
+    }
+}
+
+/** What the fingers do goes to one place, and all of it. */
+static void test_swipe_reserved(void) {
+    printf("swipe actions: a row keeps its swipe over other controls, and loses no scroll for the page\n");
+    swipe_among_ctx b = { .slide = 1, .value = 50 };
+    cui_ctx *ui = new_ctx();
+    run(ui, build_swipe_among, &b, 3);
+    const float home = swipe_bar(ui);
+    cui_input_mouse_move(ui, b.row.x + b.row.w - 20, b.row.y + b.row.h / 2);
+    run(ui, build_swipe_among, &b, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    cui_input_scroll(ui, -10 / 44.0f, 0);
+    run(ui, build_swipe_among, &b, 1);
+    const cui_id others[] = { b.photos, b.tape };
+    for (int i = 0; i < 2; i++) {
+        const cui_vec2 p = center(rect_of(ui, others[i]));
+        cui_input_mouse_move(ui, p.x, i ? p.y : 20);
+        run(ui, build_swipe_among, &b, 1);
+        for (int k = 0; k < 3; k++) { cui_input_scroll(ui, -10 / 44.0f, 0); run(ui, build_swipe_among, &b, 1); }
+    }
+    CHECK(b.slide == 1);
+    CHECK_NEAR(b.value, 50, 0.01);
+    CHECK_NEAR(swipe_bar(ui) - home, -70, 1.01);
+    cui_destroy(ui);
+    /* down the page from a row: the first points come late, but they come, also when a lift follows them */
+    for (int more = 0; more < 2; more++) {
+        swipe_mark_ctx a;
+        ui = swipe_mark_open(&a);
+        const float top = a.row.y;
+        cui_input_mouse_move(ui, a.row.x + 100, a.row.y + a.row.h / 2);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        cui_input_scroll(ui, 0, -3 / 44.0f);
+        run(ui, build_swipe_mark, &a, 20);
+        CHECK_NEAR(a.row.y, top, 0.01);
+        if (more) { cui_input_scroll(ui, 0, -7 / 44.0f); run(ui, build_swipe_mark, &a, 1); }
+        cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        run(ui, build_swipe_mark, &a, 90);
+        CHECK_NEAR(a.row.y, top - (more ? 10 : 3), 0.5);
+        cui_destroy(ui);
+    }
+}
+
 typedef struct { int result; cui_node_view view; cui_rect rect; } swipe_board_ctx;
 
 static void build_swipe_board(cui_ctx *ui, void *user) {
@@ -3070,8 +3130,10 @@ static void test_swipe_in_board(void) {
         CHECK_NEAR(swipe_bar(ui) - home, 0, 0.5);
         cui_input_mouse_move(ui, x, y); run(ui, build_swipe_board, &a, 1);
         cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        cui_input_scroll(ui, -2 / 44.0f, 0); run(ui, build_swipe_board, &a, 1);   /* too little to tell a direction: the board waits */
+        CHECK_NEAR(a.view.x, 0, 0.01);
         for (int k = 0; k < 6; k++) { cui_input_scroll(ui, -10 / 44.0f, 0); run(ui, build_swipe_board, &a, 1); }
-        CHECK_NEAR(swipe_bar(ui) - home, -60, 1.5);
+        CHECK_NEAR(swipe_bar(ui) - home, -62, 1.5);
         CHECK_NEAR(a.view.x, 0, 0.01);
         cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
         run(ui, build_swipe_board, &a, 60);
@@ -15758,6 +15820,7 @@ int main(void) {
     test_swipe_lift();
     test_swipe_outside();
     test_swipe_handover();
+    test_swipe_reserved();
     test_swipe_in_board();
     test_press_in_board();
     test_multi_disabled_keys();

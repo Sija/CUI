@@ -1115,7 +1115,7 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
         }
     }
     float wheel = r.hovered && !st->dragging ? cui__take_vertical_wheel(ui, rid) : 0;
-    if (r.hovered && (ui->scroll_dx != 0 || wheel != 0) && !st->dragging) {
+    if (r.hovered && (ui->scroll_dx != 0 || wheel != 0) && !st->dragging && !ui->trackpad.owner) {
         float dv = (wheel != 0 ? -wheel : -ui->scroll_dx) * step;
         *value = cui__clampf(*value + (dv > 0 ? CUI_MAX(dv, step) : CUI_MIN(dv, -step)), min, max);
         *value = cui__clampf(roundf((*value - min) / step) * step + min, min, max);

@@ -73,7 +73,7 @@ bool cui_carousel_begin(cui_ctx *ui, const char *id_str, int count, int *index, 
             if (target == *index && fabsf(st->vel) > 1.2f) target += st->vel > 0 ? 1 : -1;
         }
     }
-    if (r.hovered && ui->scroll_dx != 0 && !st->dragging) {
+    if (r.hovered && ui->scroll_dx != 0 && !st->dragging && !ui->trackpad.owner) {   /* a row keeps its swipe, wherever the pointer goes */
         target += ui->scroll_dx > 0 ? 1 : -1;
         ui->scroll_dx = 0;
     }

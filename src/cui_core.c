@@ -623,7 +623,7 @@ void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
         ui->trackpad.way.x += ui->scroll_dx; ui->trackpad.way.y += ui->scroll_dy;   /* a flick can be over before a frame saw it */
         ui->trackpad.lift = ui->frame + 1;
     }
-    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = (cui_vec2){ 0, 0 }; ui->trackpad.decided = false; }
+    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = ui->trackpad.held = (cui_vec2){ 0, 0 }; ui->trackpad.decided = false; }
     ui->trackpad.phase = phase;
     cui__poke(ui);
 }
@@ -898,6 +898,10 @@ static void cui__compute_hot(cui_ctx *ui) {
      * sideways strip (tabs, a board) inside a page does not swallow the page scroll */
     bool shift = (ui->mods & CUI_MOD_SHIFT) != 0;
     bool swipes = cui__scroll_swipes(ui);
+    /* until the direction is known a row under the pointer holds the scroll back, and nothing behind it moves */
+    bool waits = ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided;
+    ui->scroll_dx += ui->trackpad.held.x; ui->scroll_dy += ui->trackpad.held.y;
+    ui->trackpad.held = (cui_vec2){ 0, 0 };
     /* by the larger axis: a trackpad's vertical swipe drifts a little sideways, and that drift
      * must not hand the swipe to a code block or other sideways strip under the pointer */
     bool want_x = swipes || (ui->scroll_dx != 0 && fabsf(ui->scroll_dx) >= fabsf(ui->scroll_dy)) || (shift && ui->scroll_dy != 0);
@@ -907,11 +911,12 @@ static void cui__compute_hot(cui_ctx *ui) {
     for (int i = ui->prev_hit_count - 1; i >= 0; i--) {
         cui_hit *h = &ui->prev_hits[i];
         if (!cui__rect_contains(h->rect, ui->mx, ui->my)) continue;
-        if (h->flags & CUI_HIT_WHEEL_X) swipes = false;
+        if (h->flags & CUI_HIT_WHEEL_X) swipes = waits = false;
         /* the row under the pointer, not one below a popover */
-        if (!fits && swipes && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
+        if (!fits && (swipes || waits) && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
             ui->scroll_target = h->id; fits = true;
-            if (ui->trackpad.phase != CUI_SCROLL_WHEEL) { ui->trackpad.owner = h->id; ui->trackpad.claimed = true; ui->scroll_dx = ui->trackpad.way.x; }
+            if (waits) { ui->trackpad.held = (cui_vec2){ ui->scroll_dx, ui->scroll_dy }; ui->scroll_dx = ui->scroll_dy = 0; }
+            else if (ui->trackpad.phase != CUI_SCROLL_WHEEL) { ui->trackpad.owner = h->id; ui->trackpad.claimed = true; ui->scroll_dx = ui->trackpad.way.x; }
         }
         if (!fits && (h->flags & wheel)) {
             if (want_x) {
