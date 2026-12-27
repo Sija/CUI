@@ -1154,6 +1154,7 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
     ui->nodes[tape].self_align = CUI_ALIGN_STRETCH;
     cui__mark_interactive(ui, tape, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
     if (!cui_is_disabled(ui) && !st->dragging) {
+        ui->nodes[tape].flags |= CUI_HIT_WHEEL_X;
         if (*value > min) ui->nodes[tape].flags |= CUI_HIT_WHEEL_UP;
         if (*value < max) ui->nodes[tape].flags |= CUI_HIT_WHEEL_DOWN;
     }

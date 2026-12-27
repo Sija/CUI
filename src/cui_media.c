@@ -100,6 +100,7 @@ bool cui_carousel_begin(cui_ctx *ui, const char *id_str, int count, int *index, 
     vn->flags |= CUI_NF_CLIP;
     vn->radius = CUI_CORNERS(ui->theme.radius_panel);
     cui__mark_interactive(ui, view, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
+    if (!cui_is_disabled(ui)) ui->nodes[view].flags |= CUI_HIT_WHEEL_X;
     if (r.hovered) cui__set_cursor(ui, st->dragging ? CUI_CURSOR_MOVE : CUI_CURSOR_ARROW);
     cui__open(ui, view);
     /* the track of slides is a layer inside the clipped view: it never sets the view's minimum

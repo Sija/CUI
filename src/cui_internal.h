@@ -472,6 +472,12 @@ typedef struct { cui_id id, layer; cui__focus_scope scope; bool component_input;
 enum { CUI_HIT_WHEEL_UP = 1 << 20, CUI_HIT_WHEEL_DOWN = 1 << 21 };
 typedef char cui__hit_flags_above_node_flags[(unsigned)CUI_HIT_WHEEL_UP > (unsigned)CUI_NF_OVERLAY ? 1 : -1];
 
+/* For the wheel's x alone; y goes on to the page. Components set them on their node. */
+enum {
+    CUI_HIT_SWIPE   = 1 << 24,   /* a row that slides sideways */
+    CUI_HIT_WHEEL_X = 1 << 25    /* takes x itself while hovered, such as a carousel: a swipe row around it does not */
+};
+
 /* A vertical delta reserved for one hit while the normal route handles X. */
 enum { CUI__VERTICAL_WHEEL_STATE = 0x57484559u };
 typedef struct { uint64_t frame; float delta; } cui__vertical_wheel;
@@ -656,6 +662,11 @@ struct cui_ctx {
     char text_in[256]; int text_in_len;
     bool window_focused;
     bool input_this_frame;
+    struct {                        /* cui_input_scroll_phase */
+        cui_scroll_phase phase;
+        float way;                  /* how far the fingers have scrolled since they came down, in lines, while they move no row */
+        cui_id owner;               /* the swipe row they move: until they come down again nothing else scrolls */
+    } trackpad;
 
     /* theme */
     cui_theme theme;
@@ -735,6 +746,7 @@ struct cui_ctx {
     struct {
         struct cui_table_build *table; int table_depth;   /* tables nest: depth counts them */
         const cui_vec2 *screen_pointer; /* outermost saved pointer while node content remaps mouse input */
+        float zoom;                     /* scale of that content on the screen, 1 outside it */
         struct cui_split_build *split;
         struct cui_reorder_build *reorder;
         struct cui_swipe_build *swipe;

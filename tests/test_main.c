@@ -2492,6 +2492,9 @@ static void test_more_inputs(void) {
     cui_destroy(ui);
 }
 
+/** How far "Archive" and "Delete" open a row: each as wide as "Archive" with its icon, gap and padding needs. */
+static float swipe_reveal(cui_ctx *ui) { return 2 * ceilf(cui_measure_text(ui, CUI_FONT_MEDIUM, 13, "Archive", -1).width + 16 + 6 + 28); }
+
 typedef struct { int result; cui_id row; } swipe_ctx;
 static void build_swipe(cui_ctx *ui, void *u) {
     swipe_ctx *a = u;
@@ -2559,6 +2562,431 @@ static void test_scroll_swipe(void) {
     click_at(ui, build_scroll_swipe, &a, row.x + row.w - 30, row.y + row.h / 2);
     CHECK(a.result == 101);
     cui_destroy(ui);
+}
+
+typedef struct { int result; float home; cui_rect row; float width; bool popover, rtl, second, away, disabled; int *slide; } swipe_mark_ctx;
+
+/** A swipe row whose content has a bar in a color of its own, in a page that can scroll. */
+static void build_swipe_mark(cui_ctx *ui, void *user) {
+    swipe_mark_ctx *a = user;
+    static const cui_swipe_action left[] = { { CUI_ICON_CHECK, "Done", CUI_TONE_SUCCESS } };
+    static const cui_swipe_action right[] = { { CUI_ICON_ARCHIVE, "Archive", CUI_TONE_INFO }, { CUI_ICON_TRASH_2, "Delete", CUI_TONE_DANGER } };
+    cui_scroll(ui, .id = "swipe page", .height = CUI_PX(200), .width = a->width > 0 ? CUI_PX(a->width) : CUI_FILL) cui_column(ui, .width = CUI_FILL, .direction = a->rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR) {
+        if (a->popover) {
+            if (cui_button(ui, "Over")) cui_popover_open(ui, "over");
+            cui_popover(ui, "over", .width = 200) cui_gap(ui, 100);
+        }
+        if (a->away) continue;
+        cui_push_disabled(ui, a->disabled);
+        cui_swipe_item_begin(ui, "row", left, 1, right, 2);
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(20), .bg = (cui_color){ 1, 2, 3, 255 }) {}
+        if (a->slide) cui_carousel(ui, "photos", 3, a->slide, .height = 60, .no_arrows = true)
+            for (int i = 0; i < 3; i++) cui_carousel_slide(ui) cui_text(ui, "photo");
+        int r = cui_swipe_item_end(ui);
+        cui_pop_disabled(ui);
+        if (r >= 0) a->result = r;
+        a->row = cui_get_rect(ui, cui_make_id(ui, "row"));
+        if (a->second) {
+            cui_swipe_item_begin(ui, "second", left, 1, right, 2);
+            cui_row(ui, .width = CUI_FILL, .height = CUI_PX(20)) {}
+            r = cui_swipe_item_end(ui);
+            if (r >= 0) a->result = 100 + r;
+        }
+        cui_gap(ui, 500);
+    }
+}
+
+/** Left edge of the bar as it was drawn. */
+static float swipe_bar(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    const cui_color bar = (cui_color){ 1, 2, 3, 255 };
+    float x = 1e9f;
+    for (int i = 0; i < dd->vertex_count; i++) if (memcmp(&dd->vertices[i].color, &bar, sizeof bar) == 0) x = fminf(x, dd->vertices[i].x);
+    return x;
+}
+
+/** How far the row is drawn from its place: below 0 to the left, over 0 to the right. */
+static float swipe_offset(cui_ctx *ui, const swipe_mark_ctx *a) { return swipe_bar(ui) - a->home; }
+
+static cui_ctx *swipe_mark_open(swipe_mark_ctx *a) {
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);   /* how it moves is what counts here */
+    *a = (swipe_mark_ctx){ .result = -1 };
+    run(ui, build_swipe_mark, a, 3);
+    a->home = swipe_bar(ui);
+    CHECK(a->home < 1e8f && a->row.w > 500);
+    return ui;
+}
+
+/** Scroll sideways over the row, a frame for each step. */
+static void swipe_scroll(cui_ctx *ui, swipe_mark_ctx *a, float points, int steps) {
+    for (int i = 0; i < steps; i++) { cui_input_scroll(ui, points / 44.0f, 0); run(ui, build_swipe_mark, a, 1); }
+}
+
+/** Fingers on a trackpad hold the row until they lift, wherever the pointer is, and momentum does not move it. */
+static void test_swipe_fingers(void) {
+    printf("swipe actions: a row follows the fingers, rests with them, and settles when they lift\n");
+    swipe_mark_ctx a;
+    cui_ctx *ui = swipe_mark_open(&a);
+    const cui_rect row = a.row;
+    const float y = row.y + row.h / 2;
+    cui_input_mouse_move(ui, row.x + row.w - 20, y);
+    run(ui, build_swipe_mark, &a, 1);
+    /* point for point, also once the content slid from under the pointer */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -10, 10);
+    CHECK_NEAR(swipe_offset(ui, &a), -100, 1.01);
+    run(ui, build_swipe_mark, &a, 60);   /* a second's rest */
+    CHECK_NEAR(swipe_offset(ui, &a), -100, 1.01);
+    CHECK(!cui_needs_redraw(ui));          /* and nothing is drawn meanwhile */
+    swipe_scroll(ui, &a, -10, 10);
+    CHECK_NEAR(swipe_offset(ui, &a), -200, 1.01);
+    /* momentum after the lift neither carries it on to the long swipe nor holds it */
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    swipe_scroll(ui, &a, -40, 30);
+    CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+    CHECK(a.result == -1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_WHEEL);
+    /* closing stops at closed: the other side's action never shows */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    float most = -1000;
+    for (int i = 0; i < 10; i++) { swipe_scroll(ui, &a, 40, 1); most = fmaxf(most, swipe_offset(ui, &a)); }
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    for (int i = 0; i < 40; i++) { swipe_scroll(ui, &a, 40, 1); most = fmaxf(most, swipe_offset(ui, &a)); }
+    CHECK_NEAR(most, 0, 0.01);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    /* fingers that scroll the page do not take the row along when they drift */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    for (int i = 0; i < 10; i++) { cui_input_scroll(ui, 0.005f, -0.02f); run(ui, build_swipe_mark, &a, 1); }
+    cui_input_scroll(ui, -0.12f, -0.01f);
+    run(ui, build_swipe_mark, &a, 1);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    cui_destroy(ui);
+}
+
+/** A flick opens a row that has hardly moved, and it stops at its place without swinging past. */
+static void test_swipe_flick(void) {
+    printf("swipe actions: a flick opens and closes, without overshoot or a jump\n");
+    swipe_mark_ctx a;
+    cui_ctx *ui = swipe_mark_open(&a);
+    const cui_rect row = a.row;
+    const float y = row.y + row.h / 2, x = row.x + 300;
+    /* the row starts from where it is when the pointer has moved enough to drag */
+    cui_input_mouse_move(ui, x, y); run(ui, build_swipe_mark, &a, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_swipe_mark, &a, 1);
+    cui_input_mouse_move(ui, x - 7, y); run(ui, build_swipe_mark, &a, 1);
+    CHECK_NEAR(swipe_offset(ui, &a), -1, 1.01);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    drag(ui, build_swipe_mark, &a, x, y, x - 50, 4);
+    float least = 0;
+    for (int i = 0; i < 60; i++) { run(ui, build_swipe_mark, &a, 1); least = fminf(least, swipe_offset(ui, &a)); }
+    CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+    CHECK_NEAR(least, -swipe_reveal(ui), 1.01);
+    drag(ui, build_swipe_mark, &a, row.x + 100, y, row.x + 140, 3);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    /* the actions fill all that is uncovered: right beside the content is the first one */
+    cui_input_mouse_move(ui, row.x + row.w - 255, y);
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -26, 10);
+    CHECK_NEAR(swipe_offset(ui, &a), -260, 1.01);
+    CHECK(a.result == -1);
+    click_at(ui, build_swipe_mark, &a, row.x + row.w - 255, y);
+    CHECK(a.result == 100);
+    cui_destroy(ui);
+}
+
+/** What else can be at the pointer: a carousel in the row, a popover over it, one of its actions; and a narrow row. */
+static void test_swipe_neighbors(void) {
+    printf("swipe actions: a carousel in the row, a popover over it, a click while it is held, a narrow row\n");
+    swipe_mark_ctx a;
+    cui_ctx *ui = swipe_mark_open(&a);
+    int slide = 0;
+    a.slide = &slide;
+    run(ui, build_swipe_mark, &a, 3);
+    cui_input_mouse_move(ui, a.row.x + a.row.w - 150, a.row.y + a.row.h / 2);
+    run(ui, build_swipe_mark, &a, 2);
+    cui_input_scroll(ui, 1, 0);
+    run(ui, build_swipe_mark, &a, 2);
+    CHECK(slide == 1);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    a.slide = NULL;
+    run(ui, build_swipe_mark, &a, 30);
+    /* a click on an action while the fingers hold the row: the lift does not choose another */
+    const float y = a.row.y + a.row.h / 2;
+    cui_input_mouse_move(ui, a.row.x + a.row.w - 20, y);
+    run(ui, build_swipe_mark, &a, 2);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -50, 10);
+    click_at(ui, build_swipe_mark, &a, a.row.x + a.row.w - 20, y);
+    CHECK(a.result == 101 || a.result == 100);   /* the first action has taken over the others by now, or is about to */
+    a.result = -1;
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK(a.result == -1);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    cui_input_scroll_phase(ui, CUI_SCROLL_WHEEL);
+    /* a popover takes no part, and keeps the row below it still */
+    a.popover = true;
+    run(ui, build_swipe_mark, &a, 40);
+    click_at(ui, build_swipe_mark, &a, a.row.x + 20, a.row.y - 15);
+    run(ui, build_swipe_mark, &a, 40);
+    cui_input_mouse_move(ui, a.row.x + 40, a.row.y + a.row.h - 5);
+    run(ui, build_swipe_mark, &a, 2);
+    cui_input_scroll(ui, -1, 0);
+    run(ui, build_swipe_mark, &a, 1);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    cui_input_mouse_move(ui, a.row.x + 400, a.row.y + a.row.h - 5);   /* beside it the row moves */
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll(ui, -1, 0);
+    run(ui, build_swipe_mark, &a, 1);
+    CHECK_NEAR(swipe_offset(ui, &a), -44, 1.01);
+    cui_destroy(ui);
+    /* narrower than its two actions: part of the row stays in reach, and a click on it closes the row */
+    ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    a = (swipe_mark_ctx){ .result = -1, .width = 120 };
+    run(ui, build_swipe_mark, &a, 3);
+    a.home = swipe_bar(ui);
+    drag(ui, build_swipe_mark, &a, a.row.x + 100, y, a.row.x + 40, 4);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), -90, 1.01);
+    click_at(ui, build_swipe_mark, &a, a.row.x + 10, y);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    CHECK(a.result == -1);
+    cui_destroy(ui);
+}
+
+/** The moments between two gestures: a lift just as the row closes, a new touch before the next frame, another row. */
+static void test_swipe_handover(void) {
+    printf("swipe actions: a lift as the row closes, a touch again within a frame, and one open row at a time\n");
+    swipe_mark_ctx a;
+    cui_ctx *ui = swipe_mark_open(&a);
+    const float y = a.row.y + a.row.h / 2;
+    cui_input_mouse_move(ui, a.row.x + a.row.w - 20, y);
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -20, 8);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+    /* it arrives at closed at full speed, and the fingers lift right there */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    while (swipe_offset(ui, &a) < -0.01f) swipe_scroll(ui, &a, 40, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    float most = 0;
+    for (int i = 0; i < 30; i++) { run(ui, build_swipe_mark, &a, 1); most = fmaxf(most, swipe_offset(ui, &a)); }
+    CHECK_NEAR(most, 0, 0.01);
+    /* fingers that lift and touch again before the next frame hold it like any others */
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -10, 5);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -10, 2);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), -70, 1.01);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    swipe_scroll(ui, &a, -40, 30);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    CHECK(a.result == -1);
+    /* swiping another row closes this one */
+    a.second = true;
+    run(ui, build_swipe_mark, &a, 2);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -20, 8);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), -swipe_reveal(ui), 1.01);
+    cui_input_mouse_move(ui, a.row.x + 200, a.row.y + a.row.h + 20);
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -20, 8);
+    cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    click_at(ui, build_swipe_mark, &a, a.row.x + a.row.w - 20, a.row.y + a.row.h + 20);
+    CHECK(a.result == 201);                /* while the other one opened */
+    cui_destroy(ui);
+    /* a row disabled under the fingers closes, and stays closed however they go on */
+    ui = swipe_mark_open(&a);
+    cui_input_mouse_move(ui, a.row.x + a.row.w - 20, y);
+    run(ui, build_swipe_mark, &a, 1);
+    cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+    swipe_scroll(ui, &a, -20, 8);
+    a.disabled = true;
+    run(ui, build_swipe_mark, &a, 40);
+    CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+    float least = 0;
+    for (int i = 0; i < 20; i++) { swipe_scroll(ui, &a, -30, 1); least = fminf(least, swipe_offset(ui, &a)); }
+    CHECK_NEAR(least, 0, 0.01);
+    CHECK(a.result == -1);
+    cui_destroy(ui);
+    /* an action runs once for a double click, and for a click on the row that is on its way back after a long
+     * swipe; an open row at rest asks for no frames */
+    for (int swiped = 0; swiped < 2; swiped++) {
+        ui = swipe_mark_open(&a);
+        float at = a.row.x + a.row.w - 20;
+        cui_input_mouse_move(ui, at, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        swipe_scroll(ui, &a, swiped ? -50 : -20, swiped ? 14 : 8);
+        int ran = 0;
+        cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        if (swiped) { a.result = -1; run(ui, build_swipe_mark, &a, 1); ran += a.result >= 0; }
+        else {
+            run(ui, build_swipe_mark, &a, 90);
+            CHECK(swipe_offset(ui, &a) < -100);
+            CHECK(!cui_needs_redraw(ui));
+        }
+        for (int click = 0; click < 2; click++) {
+            for (int down = 1; down >= 0; down--) {
+                a.result = -1;
+                cui_input_mouse_button(ui, CUI_MOUSE_LEFT, down);
+                for (int f = 0; f < 3; f++) { a.result = -1; run(ui, build_swipe_mark, &a, 1); ran += a.result >= 0; }
+            }
+        }
+        CHECK(ran == 1);
+        run(ui, build_swipe_mark, &a, 90);
+        CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+        CHECK(!cui_needs_redraw(ui));
+        cui_destroy(ui);
+    }
+    /* a press and the first move in one frame count from where the button went down */
+    float dragged[2];
+    for (int slow = 0; slow < 2; slow++) {
+        ui = swipe_mark_open(&a);
+        float from = a.row.x + a.row.w - 20;
+        cui_input_mouse_move(ui, from, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        if (!slow) run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_move(ui, from - 60, y);
+        run(ui, build_swipe_mark, &a, 2);
+        dragged[slow] = swipe_offset(ui, &a);
+        cui_destroy(ui);
+    }
+    CHECK(dragged[0] < -50);
+    CHECK_NEAR(dragged[1], dragged[0], 0.01);
+    /* a pointer that leaves the window with the button down leaves the row where it was, held or let go;
+     * the first press has not become a drag yet */
+    for (int moved = 0; moved <= 30; moved += 30) {
+        ui = swipe_mark_open(&a);
+        float from = a.row.x + a.row.w - 20;
+        cui_input_mouse_move(ui, from, y);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_swipe_mark, &a, 1);
+        cui_input_mouse_move(ui, from - (float)moved, y);
+        run(ui, build_swipe_mark, &a, 2);
+        float held = swipe_offset(ui, &a);
+        cui_input_mouse_leave(ui);
+        run(ui, build_swipe_mark, &a, 3);
+        CHECK_NEAR(swipe_offset(ui, &a), held, 0.01);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_swipe_mark, &a, 40);
+        CHECK(a.result == -1);
+        CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+        cui_destroy(ui);
+    }
+    /* a row that goes away in the middle of a long swipe comes back at rest, and runs nothing */
+    for (int mouse = 0; mouse < 2; mouse++) {
+        ui = swipe_mark_open(&a);
+        cui_input_mouse_move(ui, a.row.x + a.row.w - 20, y);
+        run(ui, build_swipe_mark, &a, 1);
+        if (mouse) { cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_swipe_mark, &a, 1); cui_input_mouse_move(ui, a.row.x + 20, y); run(ui, build_swipe_mark, &a, 2); }
+        else { cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS); swipe_scroll(ui, &a, -50, 10); }
+        CHECK(swipe_offset(ui, &a) < -450);
+        a.away = true;
+        run(ui, build_swipe_mark, &a, 2);
+        if (mouse) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        else cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        run(ui, build_swipe_mark, &a, 5);
+        a.away = false;
+        run(ui, build_swipe_mark, &a, 2);
+        CHECK(a.result == -1);
+        CHECK_NEAR(swipe_offset(ui, &a), 0, 0.01);
+        cui_destroy(ui);
+    }
+    /* in a right-to-left layout the left actions are still at the left */
+    ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    a = (swipe_mark_ctx){ .result = -1, .rtl = true };
+    run(ui, build_swipe_mark, &a, 3);
+    a.home = swipe_bar(ui);
+    drag(ui, build_swipe_mark, &a, a.row.x + 100, y, a.row.x + 190, 4);
+    run(ui, build_swipe_mark, &a, 60);
+    CHECK(swipe_offset(ui, &a) > 60);
+    click_at(ui, build_swipe_mark, &a, a.row.x + 10, y);
+    CHECK(a.result == 0);
+    cui_destroy(ui);
+}
+
+typedef struct { int result; cui_node_view view; cui_rect rect; } swipe_board_ctx;
+
+static void build_swipe_board(cui_ctx *ui, void *user) {
+    swipe_board_ctx *a = user;
+    static const cui_swipe_action right[] = { { CUI_ICON_ARCHIVE, "Archive", CUI_TONE_INFO }, { CUI_ICON_TRASH_2, "Delete", CUI_TONE_DANGER } };
+    if (cui_board_begin(ui, "board", &a->view, .width = CUI_PX(780), .height = CUI_PX(560))) {
+        cui_board_item(ui, 1, &a->rect) {
+            cui_swipe_item_begin(ui, "row", NULL, 0, right, 2);
+            cui_row(ui, .width = CUI_FILL, .height = CUI_PX(20), .bg = (cui_color){ 1, 2, 3, 255 }) {}
+            int r = cui_swipe_item_end(ui);
+            if (r >= 0) a->result = r;
+        }
+        cui_board_end(ui);
+    }
+}
+
+/** On a zoomed board the row moves with the pointer, and letting go does not move it. */
+static void test_swipe_in_board(void) {
+    printf("swipe actions: a row on a zoomed board stays with the pointer when the button is released\n");
+    static const float zooms[] = { 0.5f, 1, 1.6f };
+    for (int i = 0; i < 3; i++) {
+        const float z = zooms[i];
+        cui_ctx *ui = new_ctx();
+        swipe_board_ctx a = { .result = -1, .view = { .zoom = z }, .rect = { 10 / z, 40 / z, 440, 80 } };
+        run(ui, build_swipe_board, &a, 4);
+        const float home = swipe_bar(ui), x = home + 300 * z;
+        float y = 0;
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        const cui_color bar = { 1, 2, 3, 255 };
+        for (int v = 0; v < dd->vertex_count; v++) if (memcmp(&dd->vertices[v].color, &bar, sizeof bar) == 0) y = fmaxf(y, dd->vertices[v].y);
+        y -= 8 * z;
+        cui_input_mouse_move(ui, x, y); run(ui, build_swipe_board, &a, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_swipe_board, &a, 1);
+        for (int k = 1; k <= 6; k++) { cui_input_mouse_move(ui, x - 20 * z * (float)k, y); run(ui, build_swipe_board, &a, 1); }
+        CHECK_NEAR(swipe_bar(ui) - home, -114 * z, 1.5);
+        run(ui, build_swipe_board, &a, 30);   /* at rest, so that only the place decides */
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_swipe_board, &a, 60);
+        CHECK(a.result == -1);
+        CHECK_NEAR(swipe_bar(ui) - home, -swipe_reveal(ui) * z, 2);
+        /* fingers on a trackpad move it by the same way on the screen */
+        click_at(ui, build_swipe_board, &a, x - 250 * z, y);
+        run(ui, build_swipe_board, &a, 60);
+        CHECK_NEAR(swipe_bar(ui) - home, 0, 0.5);
+        cui_input_mouse_move(ui, x, y); run(ui, build_swipe_board, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        for (int k = 0; k < 6; k++) { cui_input_scroll(ui, -10 / 44.0f, 0); run(ui, build_swipe_board, &a, 1); }
+        CHECK_NEAR(swipe_bar(ui) - home, -60, 1.5);
+        CHECK_NEAR(a.view.x, 0, 0.01);
+        cui_input_scroll_phase(ui, CUI_SCROLL_MOMENTUM);
+        run(ui, build_swipe_board, &a, 60);
+        cui_destroy(ui);
+        /* fingers that pan the board go on panning it when a row comes under the pointer */
+        ui = new_ctx();
+        a = (swipe_board_ctx){ .result = -1, .view = { .zoom = z }, .rect = { 10 / z, 40 / z, 300, 80 } };
+        run(ui, build_swipe_board, &a, 4);
+        cui_input_mouse_move(ui, 300 * z + 40, y); run(ui, build_swipe_board, &a, 1);
+        cui_input_scroll_phase(ui, CUI_SCROLL_FINGERS);
+        for (int k = 1; k <= 12; k++) {
+            cui_input_scroll(ui, 0.25f, 0); run(ui, build_swipe_board, &a, 1);
+            CHECK_NEAR(a.view.x, 10 * k, 0.5);
+        }
+        cui_destroy(ui);
+    }
 }
 
 typedef struct { cui_node_view view; cui_rect rect; cui_cal_event event; int clicked; } board_week_ctx;
@@ -13785,14 +14213,14 @@ static void test_wheel_in_moved_node(void) {
         cui_rect shown = rect_of(ui, cui_make_id(ui, at ? "photo-2" : "photo-1")), canvas = rect_of(ui, cui_make_id(ui, "canvas"));
         if (where < 2) CHECK_NEAR(shown.x, rect_of(ui, cui_make_id(ui, "photos")).x, 0.01);
         else {
-            /* a sideways swipe over the row's edge uncovers its two actions, 76 points each */
+            /* a sideways swipe over the row's edge uncovers its two actions */
             cui_input_mouse_move(ui, 5, 5);
             run(ui, build_moved_wheel, &m, 2);
             cui_input_scroll(ui, -4, 0);
             run(ui, build_moved_wheel, &m, 20);
             shown = m.photo; canvas = m.canvas;
-            CHECK(shown.w == 500 && shown.x > 0);   /* laid out as in the closed row, drawn 152 to the left */
-            shown.x -= 152; canvas.x -= 152;
+            CHECK(shown.w == 500 && shown.x > 0);   /* laid out as in the closed row, drawn to the left by their width */
+            shown.x -= swipe_reveal(ui); canvas.x -= swipe_reveal(ui);
         }
         const float mx = shown.x + shown.w * 0.4f, my = shown.y + shown.h * 0.5f;
         const float fit = fminf(shown.w / 1000, shown.h / 500);
@@ -15222,6 +15650,11 @@ int main(void) {
     test_range_slider_context_menu();
     test_swipe();
     test_scroll_swipe();
+    test_swipe_fingers();
+    test_swipe_flick();
+    test_swipe_neighbors();
+    test_swipe_handover();
+    test_swipe_in_board();
     test_press_in_board();
     test_multi_disabled_keys();
     for (int all = 0; all < 2; ++all) {

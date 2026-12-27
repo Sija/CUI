@@ -607,9 +607,20 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
     ui->mdown[b] = down;
 }
 
+void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
+    if (phase == ui->trackpad.phase) return;
+    if (phase != CUI_SCROLL_MOMENTUM) { ui->trackpad.owner = 0; ui->trackpad.way = 0; }
+    ui->trackpad.phase = phase;
+    cui__poke(ui);
+}
+
 void cui_input_scroll(cui_ctx *ui, float dx, float dy) {
     const cui_input_event event = { .kind = CUI_INPUT_SCROLL, .delta = {dx, dy} };
     if (cui__input_handled(ui, &event)) return;
+    if (ui->trackpad.owner) {
+        if (ui->trackpad.phase == CUI_SCROLL_MOMENTUM) return;   /* the row settles by itself */
+        dy = 0;
+    }
     ui->scroll_dx += dx;
     ui->scroll_dy += dy;
     cui__poke(ui);
@@ -849,12 +860,19 @@ float cui__take_vertical_wheel(cui_ctx *ui, cui_id id) {
     return delta;
 }
 
+/** Whether a sideways scroll may move a row: not the momentum of an earlier one, nor fingers that have begun to
+ * scroll something else, when they drift or a row comes under the pointer. The first few points decide nothing. */
+static bool cui__scroll_swipes(const cui_ctx *ui) {
+    return ui->scroll_dx != 0 && ui->trackpad.phase != CUI_SCROLL_MOMENTUM && ui->trackpad.way < 0.15f;
+}
+
 /** Resolve pointer hits against the previous layout, and choose the deepest compatible wheel target
  * before any widget is built. */
 static void cui__compute_hot(cui_ctx *ui) {
     ui->hot = 0; ui->hot_layer = 0; ui->scroll_target = 0;
     if (!ui->mouse_inside) return;
     bool found_hot = false, fits = false;
+    if (ui->trackpad.owner && ui->scroll_dx != 0) { ui->scroll_target = ui->trackpad.owner; fits = true; }   /* also when the row slid from under the pointer */
     /* the wheel goes to the innermost scroll area that can move that way, so a
      * sideways strip (tabs, a board) inside a page does not swallow the page scroll */
     bool shift = (ui->mods & CUI_MOD_SHIFT) != 0;
@@ -862,11 +880,20 @@ static void cui__compute_hot(cui_ctx *ui) {
      * must not hand the swipe to a code block or other sideways strip under the pointer */
     bool want_x = (ui->scroll_dx != 0 && fabsf(ui->scroll_dx) >= fabsf(ui->scroll_dy)) || (shift && ui->scroll_dy != 0);
     bool want_y = ui->scroll_dy != 0 && !want_x;
+    const bool fingers = ui->trackpad.phase == CUI_SCROLL_FINGERS;
+    bool swipes = want_x && cui__scroll_swipes(ui);
+    if (fingers) ui->trackpad.way += fabsf(ui->scroll_dx) + fabsf(ui->scroll_dy);
     uint32_t wheel = !shift && ui->scroll_dy != 0
         ? (ui->scroll_dy > 0 ? CUI_HIT_WHEEL_UP : CUI_HIT_WHEEL_DOWN) : 0;
     for (int i = ui->prev_hit_count - 1; i >= 0; i--) {
         cui_hit *h = &ui->prev_hits[i];
         if (!cui__rect_contains(h->rect, ui->mx, ui->my)) continue;
+        if (h->flags & CUI_HIT_WHEEL_X) swipes = false;
+        /* the row under the pointer, not one below a popover */
+        if (!fits && swipes && (h->flags & CUI_HIT_SWIPE) && found_hot && h->layer == ui->hot_layer) {
+            ui->scroll_target = h->id; fits = true;
+            if (fingers) ui->trackpad.owner = h->id;
+        }
         if (!fits && (h->flags & wheel)) {
             if (want_x) {
                 /* The enclosing scroll view builds first and must see only X. */
@@ -1152,6 +1179,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
 
     cui__trim_buffers(ui);   /* before anything of this frame is in them */
     ui->building.screen_pointer = NULL;   /* saved positions belong to the previous frame */
+    ui->building.zoom = 1;
     cui__frame_arena_reset(ui);
 
     /* swap hit lists and focus order */

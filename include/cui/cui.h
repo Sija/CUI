@@ -322,6 +322,17 @@ CUI_API void cui_input_key(cui_ctx *ui, cui_key key, bool down, int mods);
 CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);  /* ASCII control characters are left out; send their keys */
 CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
 
+/* What the cui_input_scroll calls that follow come from, for a backend that
+ * knows. A swipe row then moves with the fingers, rests while they rest and
+ * settles when they lift. With CUI_SCROLL_WHEEL, the default, it settles once
+ * the scrolling pauses. */
+typedef enum cui_scroll_phase {
+    CUI_SCROLL_WHEEL = 0,      /* a wheel, or not known */
+    CUI_SCROLL_FINGERS,        /* fingers are on the trackpad, moving or not */
+    CUI_SCROLL_MOMENTUM        /* they lifted: what still comes is momentum */
+} cui_scroll_phase;
+CUI_API void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase);
+
 /* Raw multi-touch, for apps and touch-first components. Fingers are numbered
  * by the platform (0 is usually the first finger to land). The mouse API
  * keeps working beside this: a backend may feed both. */
@@ -1554,7 +1565,9 @@ CUI_API bool cui_user_menu_begin(cui_ctx *ui, const char *name, const cui_user_m
 CUI_API void cui_user_menu_end(cui_ctx *ui);
 
 /* Swipe actions: drag a row sideways (or swipe on a trackpad) to reveal
- * actions behind it. A long swipe triggers the first action. The row content
+ * actions behind it. A long swipe triggers the first action. The actions fill
+ * the row up to its edges: put rows in a clipping box without padding for a
+ * list whose actions reach the frame. The row content
  * goes between begin and end; end returns the chosen action: 0..left_count-1
  * for left actions, 100 + i for right actions, or -1. */
 typedef struct cui_swipe_action { const char *icon; const char *label; cui_tone tone; } cui_swipe_action;
