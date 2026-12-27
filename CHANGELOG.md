@@ -75,6 +75,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - The divider of an image comparison no longer sticks out of the rounded corners of the picture when it is near the left or right edge ([#347](https://github.com/yappologistic/CUI/pull/347), [#346](https://github.com/yappologistic/CUI/issues/346)).
 - Readout: the unit stands on the baseline of the value. It used to hang below it. In a row aligned to a baseline, readouts of different sizes line up by their values and their details: the space between the two no longer grows with the size, so a large readout is slightly shorter and a small one slightly taller ([#301](https://github.com/yappologistic/CUI/pull/301), [#300](https://github.com/yappologistic/CUI/issues/300)).
 - The image viewer disables its zoom buttons at the smallest and the largest zoom, and keeps the keyboard focus when the one that had it turns off. See [Image viewer and cropper](docs/components-more.md#image-viewer-and-cropper) ([#338](https://github.com/yappologistic/CUI/pull/338), [#333](https://github.com/yappologistic/CUI/issues/333)).
+- Text and icons no longer flash when the glyph atlas grows. What was drawn before that in the same frame showed parts of other glyphs, which a dock on a high-resolution display did as the pointer moved over it ([#351](https://github.com/yappologistic/CUI/pull/351), [#350](https://github.com/yappologistic/CUI/issues/350)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
