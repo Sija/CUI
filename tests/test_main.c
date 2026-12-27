@@ -9009,6 +9009,87 @@ static void test_board_menu(void) {
     cui_destroy(ui);
 }
 
+typedef struct { cui_node_view view; cui_rect card, slider, left, board, button; float level, ratio; int order[4], clicks; cui_rect rows; } leave_ctx;
+static void build_leave(cui_ctx *ui, void *user) {
+    leave_ctx *c = user;
+    if (cui_button(ui, "Click")) c->clicks++;
+    c->button = cui_last_rect(ui);
+    cui_slider(ui, "##level", &c->level, 0, 100); c->slider = cui_last_rect(ui);
+    cui_split(ui, "split", &c->ratio, .width = CUI_PX(500), .height = CUI_PX(80)) {
+        cui_box(ui, .id = "left pane", .width = CUI_FILL, .height = CUI_FILL) {}
+        cui_split_next(ui);
+        cui_text(ui, "Right");
+    }
+    c->left = cui_get_rect(ui, cui_make_id(ui, "left pane"));
+    cui_box(ui, .id = "rows", .width = CUI_PX(300)) {
+        cui_reorder_begin(ui, "list", c->order, 4);
+        for (int i = 0; i < 4; i++) cui_reorder_item(ui, i) cui_textf(ui, "Item %d", c->order[i]);
+        cui_reorder_end(ui);
+    }
+    c->rows = cui_get_rect(ui, cui_make_id(ui, "rows"));
+    if (cui_board_begin(ui, "map", &c->view, .height = CUI_PX(300))) {
+        cui_board_item(ui, 1, &c->card) cui_text(ui, "Idea");
+        cui_board_end(ui);
+    }
+    c->board = cui_last_rect(ui);
+}
+
+/* Drag 40 points right and 30 down, leave the window with the button down, wait and let go. With
+ * `at_once` the button is let go on the frame of the leave, before it, as the Wayland window does. */
+static void drag_out(cui_ctx *ui, leave_ctx *c, float x, float y, cui_mouse_button b, bool at_once) {
+    cui_input_mouse_move(ui, x, y); run(ui, build_leave, c, 2);
+    cui_input_mouse_button(ui, b, true); run(ui, build_leave, c, 1);
+    cui_input_mouse_move(ui, x + 20, y + 15); run(ui, build_leave, c, 1);
+    cui_input_mouse_move(ui, x + 40, y + 30); run(ui, build_leave, c, 1);
+    if (at_once) cui_input_mouse_button(ui, b, false);
+    cui_input_mouse_leave(ui); run(ui, build_leave, c, 3);
+    cui_input_mouse_button(ui, b, false); run(ui, build_leave, c, 2);
+    CHECK(cui_mouse_pos(ui).x < -1000 && cui_mouse_pos(ui).y < -1000);   /* over nothing once the button is up */
+}
+
+static void test_pointer_leaves_drag(void) {
+    printf("input: what is dragged stays when the pointer leaves the window\n");
+    for (int at_once = 0; at_once < 2; at_once++) {
+        leave_ctx c = { .view = { .zoom = 1 }, .card = { 60, 60, 160, 80 }, .level = 50, .ratio = 0.5f, .order = { 0, 1, 2, 3 } };
+        cui_ctx *ui = new_ctx();
+        run(ui, build_leave, &c, 3);
+
+        /* the board, by its empty canvas with the left and the middle button */
+        float x = c.board.x + 400, y = c.board.y + 150;
+        cui_node_view was = c.view;
+        drag_out(ui, &c, x, y, CUI_MOUSE_LEFT, at_once);
+        CHECK_NEAR(c.view.x, was.x + 40, 1); CHECK_NEAR(c.view.y, was.y + 30, 1);
+        was = c.view;
+        drag_out(ui, &c, x, y, CUI_MOUSE_MIDDLE, at_once);
+        CHECK_NEAR(c.view.x, was.x + 40, 1); CHECK_NEAR(c.view.y, was.y + 30, 1);
+        /* an item of it */
+        cui_rect card = c.card;
+        drag_out(ui, &c, c.board.x + c.view.x + card.x + 80, c.board.y + c.view.y + card.y + 60, CUI_MOUSE_LEFT, at_once);
+        CHECK_NEAR(c.card.x, card.x + 40, 1); CHECK_NEAR(c.card.y, card.y + 30, 1);
+
+        /* a slider and the divider of a split */
+        cui_vec2 at = center(c.slider);
+        drag_out(ui, &c, at.x, at.y, CUI_MOUSE_LEFT, at_once);
+        CHECK(c.level > 52 && c.level < 90);
+        float width = c.left.w;
+        drag_out(ui, &c, c.left.x + width, c.left.y + 40, CUI_MOUSE_LEFT, at_once);
+        CHECK_NEAR(c.left.w, width + 40, 2);
+
+        /* the last row of a list goes one place down at most, so it stays; it went to the top */
+        drag_out(ui, &c, c.rows.x + 100, c.rows.y + c.rows.h - 10, CUI_MOUSE_LEFT, at_once);
+        for (int i = 0; i < 4; i++) CHECK(c.order[i] == i);
+
+        /* a button takes no click from outside the window */
+        at = center(c.button);
+        cui_input_mouse_move(ui, at.x, at.y); run(ui, build_leave, &c, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_leave, &c, 1);
+        cui_input_mouse_leave(ui); run(ui, build_leave, &c, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_leave, &c, 2);
+        CHECK(c.clicks == 0);
+        cui_destroy(ui);
+    }
+}
+
 static void test_board_modes(void) {
     printf("board: read only, locked, snap, drag_selects\n");
     cui_ctx *ui = new_ctx();
@@ -15294,6 +15375,7 @@ int main(void) {
     test_board_labels();
     test_board_join();
     test_board_menu();
+    test_pointer_leaves_drag();
     test_flame();
     test_disabled_flame_wheel();
     test_flame_wheel_vertical_scroll();

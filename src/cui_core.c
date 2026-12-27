@@ -552,11 +552,19 @@ void cui_input_mouse_move(cui_ctx *ui, float x, float y) {
     ui->mx = x; ui->my = y; ui->mouse_inside = true;
 }
 
+/** Move a pointer that left the window away from everything. While a button is held, and on the
+ * frame it is released, the pointer stays where it was: what it drags must not jump. */
+static void cui__pointer_away(cui_ctx *ui) {
+    if (ui->mouse_inside) return;
+    for (int i = 0; i < 3; i++) if (ui->mdown[i] || ui->mreleased[i]) return;
+    ui->mx = ui->my = -1e6f;
+}
+
 void cui_input_mouse_leave(cui_ctx *ui) {
     const cui_input_event event = { .kind = CUI_INPUT_MOUSE_LEAVE };
     if (cui__input_handled(ui, &event)) return;
     ui->mouse_inside = false;
-    ui->mx = ui->my = -1e6f;
+    cui__pointer_away(ui);
     cui__poke(ui);
 }
 
@@ -1226,6 +1234,7 @@ void cui_end_frame(cui_ctx *ui) {
 
     /* clear per frame input */
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
+    cui__pointer_away(ui);
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
