@@ -73,11 +73,12 @@ bool cui_image_viewer_ex(cui_ctx *ui, const char *id_str, cui_texture tex, int i
         float px_ = cx + ((ax) - mcx) / z, py_ = cy + ((ay) - mcy) / z; \
         z = cui__clampf((nz), zmin, zmax); cx = px_ - ((ax) - mcx) / z; cy = py_ - ((ay) - mcy) / z; fitted = false; } while (0)
     const cui_vec2 at = cui__wheel_point(ui, wid);   /* the pointer in layout space */
+    const float pinch = pr.w > 0 ? cui__take_pinch(ui, wid) : 1;
+    if (pinch != 1 && st->init) { z = st->z.x; cx = st->x.x; cy = st->y.x; }   /* from what is shown, which may still be easing */
     if (ui->scroll_target == wid && ui->scroll_dy != 0 && pr.w > 0) {
         CUI__IV_ZOOM(z * powf(1.2f, ui->scroll_dy), at.x, at.y);
         ui->scroll_dy = 0;
     }
-    float pinch = pr.w > 0 ? cui__take_pinch(ui, wid) : 1;
     if (pinch != 1) {
         CUI__IV_ZOOM(z * pinch, at.x, at.y);
         st->dragging = false;   /* a drag starts over from here */

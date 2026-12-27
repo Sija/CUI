@@ -10617,6 +10617,128 @@ static void test_pinch_while_dragging(void) {
     CHECK(hash[0] == hash[1]);
 }
 
+typedef struct { cui_curve_key keys[1]; bool selected[1]; cui_timeline_clip clips[1]; cui_timeline_view view; cui_rect rect; float time; } pinch_edit;
+static void build_pinch_edit(cui_ctx *ui, void *user) {
+    pinch_edit *a = user;
+    cui_timeline_track tracks[2] = {
+        { .name = "Scale", .keys = a->keys, .key_count = 1, .key_capacity = 1, .key_selected = a->selected },
+        { .name = "Shot", .clips = a->clips, .clip_count = 1 },
+    };
+    cui_timeline_editor(ui, "z", tracks, 2, &a->time, .height = 300, .end = 10, .view = &a->view, .track_width = 200, .row_height = 30, .free_drag = true);
+    a->rect = cui_last_rect(ui);
+}
+
+/** A pinch, or the wheel over the ruler's time, in the middle of a drag changes the view and not what is dragged. */
+static void test_pinch_while_editing(void) {
+    printf("pinch: a key or clip that is dragged in the timeline stays at its time\n");
+    /* a key; the middle, the start and the end of a clip: where it is pressed */
+    static const float grab[] = { 3, 4, 3, 5 };
+    for (int part = 0; part < 4; part++) for (int wheel = 0; wheel < 2; wheel++) for (int in = 0; in < 2; in++) {
+        cui_ctx *ui = new_ctx();
+        pinch_edit a = { .keys = { { .x = 3 } }, .clips = { { .start = 3, .end = 5, .offset = 1 } }, .view = { .start = 2, .end = 8 } };
+        run(ui, build_pinch_edit, &a, 4);
+        const float x0 = a.rect.x + 210, w = a.rect.w - 220, y = a.rect.y + 29 + (part ? 45 : 15);
+        const float inset = part == 2 ? 3 : part == 3 ? -3 : 0;   /* on the inner side of an edge */
+        const float x = x0 + (grab[part] - 2) / 6 * w + inset;
+        cui_input_mouse_move(ui, x, y);
+        run(ui, build_pinch_edit, &a, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_pinch_edit, &a, 1);
+        cui_input_mouse_move(ui, x + w / 6, y);   /* a second later */
+        run(ui, build_pinch_edit, &a, 2);
+        const float key = part ? 3 : 4, start = part == 1 || part == 2 ? 4 : 3, end = part == 1 || part == 3 ? 6 : 5;
+        CHECK_NEAR(a.keys[0].x, key, 0.01); CHECK_NEAR(a.clips[0].start, start, 0.01); CHECK_NEAR(a.clips[0].end, end, 0.01);
+        if (wheel) { cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL); cui_input_scroll(ui, 0, in ? 5 : -2); }
+        else cui_input_pinch(ui, in ? 2 : 0.8f);
+        run(ui, build_pinch_edit, &a, 3);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        const float range = a.view.end - a.view.start;
+        CHECK(in ? range < 5 : range > 6.5f);
+        CHECK_NEAR(a.keys[0].x, key, 0.01); CHECK_NEAR(a.clips[0].start, start, 0.01); CHECK_NEAR(a.clips[0].end, end, 0.01);
+        /* and it goes on from there, at the new scale */
+        cui_input_mouse_move(ui, x + w / 6 + 0.25f / range * w, y);
+        run(ui, build_pinch_edit, &a, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_pinch_edit, &a, 2);
+        CHECK_NEAR(a.keys[0].x, part ? 3 : 4.25f, 0.01);
+        CHECK_NEAR(a.clips[0].start, part == 1 || part == 2 ? 4.25f : 3, 0.01);
+        CHECK_NEAR(a.clips[0].end, part == 1 ? 6.25f : part == 3 ? 6.25f : 5, 0.01);
+        cui_destroy(ui);
+    }
+}
+
+/** Where in the image the point x, y of the window is, as it was drawn. */
+static cui_vec2 image_point(cui_ctx *ui, cui_texture tex, float x, float y) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    const cui_vertex *lo = NULL, *hi = NULL;
+    for (int c = 0; c < dd->command_count; c++) {
+        if (dd->commands[c].texture != tex) continue;
+        for (uint32_t i = 0; i < dd->commands[c].index_count; i++) {
+            const cui_vertex *v = &dd->vertices[dd->indices[dd->commands[c].index_offset + i]];
+            if (!lo || v->x + v->y < lo->x + lo->y) lo = v;
+            if (!hi || v->x + v->y > hi->x + hi->y) hi = v;
+        }
+    }
+    if (!lo || !(hi->x > lo->x) || !(hi->y > lo->y)) return (cui_vec2){ -1, -1 };
+    return (cui_vec2){ lo->u + (x - lo->x) / (hi->x - lo->x) * (hi->u - lo->u), lo->v + (y - lo->y) / (hi->y - lo->y) * (hi->v - lo->v) };
+}
+
+/** The image viewer eases to where the wheel zoomed. A pinch meanwhile goes on from what is shown. */
+static void test_pinch_while_easing(void) {
+    printf("pinch: while the image viewer still moves, the pixel under the pointer stays there\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);   /* or nothing eases */
+    unsigned char px[64 * 64 * 4];
+    memset(px, 200, sizeof px);
+    pinch_app a = { .kind = PINCH_VIEWER, .px = 640, .image = { .zoom = 2, .cx = 320, .cy = 320 } };
+    a.tex = cui_image_create(ui, 64, 64, px);
+    run(ui, build_pinch, &a, 4);
+    cui_input_mouse_move(ui, 460, 160);
+    run(ui, build_pinch, &a, 2);
+    cui_input_scroll(ui, 0, 4);
+    run(ui, build_pinch, &a, 4);
+    cui_input_mouse_move(ui, 200, 260);
+    run(ui, build_pinch, &a, 1);
+    cui_vec2 was = image_point(ui, a.tex, 200, 260);
+    CHECK(was.x > 0 && was.x < 1);
+    cui_input_pinch(ui, 1.1f);
+    run(ui, build_pinch, &a, 1);
+    cui_vec2 now = image_point(ui, a.tex, 200, 260);
+    CHECK_NEAR(now.x, was.x, 0.002); CHECK_NEAR(now.y, was.y, 0.002);
+    run(ui, build_pinch, &a, 60);
+    now = image_point(ui, a.tex, 200, 260);
+    CHECK_NEAR(now.x, was.x, 0.002); CHECK_NEAR(now.y, was.y, 0.002);
+    cui_image_destroy(ui, a.tex);
+    cui_destroy(ui);
+}
+
+/** A pinch that comes in the same frame as the pointer reaches its component, before the pointer was drawn there. */
+static void test_pinch_on_arrival(void) {
+    printf("pinch: it reaches a component in the frame in which the pointer does\n");
+    for (int kind = 0; kind < PINCH_KINDS; kind++) for (int disabled = 0; disabled < 2; disabled++) {
+        uint32_t hash[2];
+        for (int pinch = 0; pinch < 2; pinch++) {
+            cui_ctx *ui = new_ctx();
+            unsigned char px[64 * 64 * 4];
+            for (int i = 0; i < 64 * 64 * 4; i++) px[i] = (unsigned char)(i % 251);
+            pinch_app a = { .kind = kind, .disabled = disabled, .sel = -1, .px = 640 };
+            a.tex = cui_image_create(ui, 64, 64, px);
+            for (int i = 0; i < 80; i++) { float v = 100 + (float)(i % 17); a.candles[i] = (cui_candle){ v, v + 3, v - 2, v + 1, 0 }; }
+            run(ui, build_pinch, &a, 4);
+            cui_input_mouse_move(ui, 460, 160);
+            if (pinch) cui_input_pinch(ui, 1.5f);
+            run(ui, build_pinch, &a, 1);
+            cui_input_mouse_leave(ui);
+            run(ui, build_pinch, &a, 60);
+            hash[pinch] = frame_hash(ui);
+            cui_image_destroy(ui, a.tex);
+            cui_destroy(ui);
+        }
+        CHECK((hash[0] != hash[1]) == !disabled);
+        if ((hash[0] != hash[1]) == disabled) printf("    kind %d, disabled %d\n", kind, disabled);
+    }
+}
+
 typedef struct { cui_node_view board, nodes; cui_image_view image; cui_texture tex; int kind; bool disabled, dialog; cui_rect item, inner; } pinch_nest;
 static void build_pinch_nest(cui_ctx *ui, void *user) {
     pinch_nest *a = user;
@@ -15666,6 +15788,9 @@ int main(void) {
     test_pinch_components();
     test_pinch_routing();
     test_pinch_while_dragging();
+    test_pinch_while_editing();
+    test_pinch_while_easing();
+    test_pinch_on_arrival();
     test_pinch_nested();
     test_large_chart_ranges();
     test_donut_shorter_list();

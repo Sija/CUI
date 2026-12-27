@@ -733,6 +733,8 @@ static void cui__tle_zoom(cui__tle_frame *f, double z, float x) {
         else s = nextafterf(e, v->start);
     }
     v->start = s; v->end = e;
+    /* what is dragged stays at its time: the drag so far is as long in time as it was */
+    if (f->st->moved && e > s) f->st->press_x = f->mx - (float)((f->mx - f->st->press_x) * range / ((double)e - s));
     f->user_moved = true;
 }
 

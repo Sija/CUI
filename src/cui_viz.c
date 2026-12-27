@@ -2020,7 +2020,7 @@ typedef struct {
     float last; bool last_up, has_last;
     const char *format;
     cui_color up, down;
-    cui_id wheel; bool wheel_on;
+    cui_id wheel;             /* 0 when it is disabled */
     float focus;                       /* keyboard focus ring alpha, drawn by the chart's own paint */
     cui__tip tip;
 } cui__cs_paint;
@@ -2044,7 +2044,7 @@ static float cui__cs_y(const cui__cs_paint *p, const cui__cs_geo *g, float v) {
 static void cui__paint_candles(cui_ctx *ui, cui_node *n, void *data) {
     cui__cs_paint *p = data;
     cui_rect r = n->rect;
-    if (p->wheel_on) cui__paint_zoom_hit(ui, p->wheel, r, false);
+    if (p->wheel) cui__paint_zoom_hit(ui, p->wheel, r, false);
     cui__cs_geo g = cui__cs_layout(r, p->axis_w, p->span, p->volume);
     float fs = cui__fs(ui, ui->theme.text_xs);
     cui_color muted = CUI_C(ui, TEXT_MUTED);
@@ -2260,7 +2260,7 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
     p->format = o->format ? cui__frame_strdup(ui, o->format, -1) : "%.2f";
     p->up = cui__color_set(o->up) ? cui_color_of(ui, o->up) : CUI_C(ui, SUCCESS);
     p->down = cui__color_set(o->down) ? cui_color_of(ui, o->down) : CUI_C(ui, DANGER);
-    p->wheel = wid; p->wheel_on = r.hovered || r.focused;
+    p->wheel = cui_is_disabled(ui) ? 0 : wid;
     g = cui__cs_layout(rr, p->axis_w, st->span, volume);
     p->merged = g.cw < 2.5f;
     if (p->merged) {

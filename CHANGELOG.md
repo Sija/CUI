@@ -8,6 +8,11 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 - Pinch to zoom: a pinch on a trackpad zooms the board, the node editor, the graph view, the flame graph, the trace viewer, the timeline editor, the candlestick chart and the image viewer around the pointer. It goes to the innermost of them, also over an area that scrolls. The macOS window sends it; other backends can with `cui_input_pinch`. A canvas of your own takes it with `cui_pinch_region` and `cui_pinch_take`. See [Wheel and pinch input](docs/custom-components.md#wheel-and-pinch-input).
 
+### Fixed
+
+- Timeline editor: zooming while a key or a clip is dragged no longer changes its time.
+- Candlestick chart: a wheel that arrives together with the pointer zooms the chart instead of scrolling the page.
+
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
 A board for mind maps and whiteboards: boxes placed freely on a canvas, joined by lines that can be labelled and styled. App windows can go fullscreen, ask before they close and be woken from another thread; on Microsoft Windows they can also draw their own title bar and show the system's backdrop materials. There is a native Wayland window and an SDL3 backend, tables fold rows into groups, and trace viewers and flame graphs tell the time under the pointer. Software rendering is faster, above all when scrolling, and many fixes concern focus, pickers, overlays and charts. "Changed" lists what an app may have to adjust.
