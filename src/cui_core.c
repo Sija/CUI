@@ -558,6 +558,7 @@ void cui_input_mouse_leave(cui_ctx *ui) {
     ui->mouse_inside = false;
     ui->mx = ui->my = -1e6f;
     ui->trackpad.held = (cui_vec2){ 0, 0 };   /* held back for what was under the pointer, not for where it comes back */
+    if (ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) ui->trackpad.way = (cui_vec2){ 0, 0 };   /* nor do they count for the direction */
     cui__poke(ui);
 }
 
@@ -623,7 +624,7 @@ void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase) {
     if (cui__input_handled(ui, &event)) return;
     if (phase == ui->trackpad.phase) return;
     if (phase == CUI_SCROLL_CANCELLED) {
-        ui->trackpad.cancelled = ui->trackpad.owner;
+        if (ui->trackpad.owner) ui->trackpad.cancelled = ui->trackpad.owner;   /* a second one before a frame has none */
         phase = CUI_SCROLL_MOMENTUM;
     } else if (phase == CUI_SCROLL_MOMENTUM && ui->trackpad.phase == CUI_SCROLL_FINGERS && !ui->trackpad.decided) {
         ui->trackpad.way.x += ui->scroll_dx; ui->trackpad.way.y += ui->scroll_dy;   /* a flick can be over before a frame saw it */
