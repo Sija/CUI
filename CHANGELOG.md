@@ -79,6 +79,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - The image viewer disables its zoom buttons at the smallest and the largest zoom, and keeps the keyboard focus when the one that had it turns off. See [Image viewer and cropper](docs/components-more.md#image-viewer-and-cropper) ([#338](https://github.com/yappologistic/CUI/pull/338), [#333](https://github.com/yappologistic/CUI/issues/333)).
 - Text and icons no longer flash when the glyph atlas grows. What was drawn before that in the same frame showed parts of other glyphs, which a dock on a high-resolution display did as the pointer moved over it ([#351](https://github.com/yappologistic/CUI/pull/351), [#350](https://github.com/yappologistic/CUI/issues/350)).
 - Gallery: "Password" and "New password" on the *Inputs* page each keep their own text, and the notification, profile and filter settings on the *Overlays* page no longer change one another ([#367](https://github.com/yappologistic/CUI/issues/367)).
+- Dock: its icons grow smoothly under the pointer without a new drawing for every size, which filled the glyph atlas: at display scale 2 it could reach 4096 pixels a side, 16 MB ([#362](https://github.com/yappologistic/CUI/pull/362)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 

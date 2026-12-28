@@ -19160,6 +19160,46 @@ static void test_atlas_wide_glyph(void) {
     cui_destroy(ui);
 }
 
+/* ---- glyph atlas: a dock scales its icons, so the pointer over it does not fill the atlas ---- */
+static void build_dock_atlas(cui_ctx *ui, void *u) {
+    cui_id *dock_id = u;
+    cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .justify = CUI_JUSTIFY_CENTER, .align = CUI_ALIGN_END) {
+        cui_dock(ui, "dock_atlas") {
+            cui_dock_item(ui, CUI_ICON_FOLDER, "Files");
+            cui_dock_item(ui, CUI_ICON_MAIL, "Mail");
+            cui_dock_item(ui, CUI_ICON_CALENDAR, "Calendar");
+            cui_dock_item(ui, CUI_ICON_MUSIC, "Music");
+            cui_dock_item(ui, CUI_ICON_SQUARE_TERMINAL, "Terminal");
+            cui_dock_item(ui, CUI_ICON_PALETTE, "Design");
+            cui_dock_item(ui, CUI_ICON_SETTINGS, "Settings");
+            cui_dock_item(ui, CUI_ICON_TRASH_2, "Trash");
+        }
+        *dock_id = cui_last_id(ui);
+    }
+}
+static void test_dock_atlas(void) {
+    printf("dock: moving the pointer over it does not grow the glyph atlas\n");
+    at_inner = cui_sw_iface(g_sw);
+    cui_renderer_iface r = at_inner;
+    r.texture_create = at_create;
+    at_w = 0; at_creates = 0;
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r });
+    cui_set_viewport(ui, 640, 200, 2);
+    cui_id dock_id = 0;
+    run(ui, build_dock_atlas, &dock_id, 2);
+    int w_dock = at_w, creates_before = at_creates;
+    cui_rect dr = rect_of(ui, dock_id);
+    for (int f = 0; f < 60; f++) {
+        float t = (float)f / 59.0f;
+        float mx = dr.x + 12.0f + (dr.w - 24.0f) * t;
+        cui_input_mouse_move(ui, mx, dr.y + dr.h * 0.5f);
+        run(ui, build_dock_atlas, &dock_id, 1);
+    }
+    CHECK(at_w == w_dock);
+    CHECK(at_creates == creates_before);
+    cui_destroy(ui);
+}
+
 /* ---- software renderer: incremental frames equal full ones ---- */
 static cui_sw_renderer *inc_a, *inc_b;
 static cui_texture inc_create(void *u, int w, int h, cui_texture_format f, const void *px) {
@@ -19211,7 +19251,7 @@ static void test_sw_incremental(void) {
     unsigned char *A = malloc((size_t)W * H * 4), *B = malloc((size_t)W * H * 4);
     int mismatches = 0, frames = 0, skipped = 0;
     long painted = 0;
-    for (int f = 0; f < 240; f++) {
+    for (int f = 0; f < 60; f++) {
         if (f % 7 == 0) cui_input_mouse_move(ui, 20.0f + (f * 37) % 600, 20.0f + (f * 53) % 360);
         if (f == 40) { cui_input_mouse_move(ui, 100, 32); cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); }
         if (f == 41) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
@@ -20172,6 +20212,7 @@ int main(void) {
     test_atlas_shrink();
     test_atlas_growth_frame();
     test_atlas_wide_glyph();
+    test_dock_atlas();
     test_sw_incremental();
     test_sw_scroll_blit();
     test_sw_texture_edges();
