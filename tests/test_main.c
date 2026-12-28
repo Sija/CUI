@@ -19909,6 +19909,64 @@ static void test_sw_blend_simd_exact(void) {
     cui_sw_destroy(sw);
 }
 
+static void test_sw_hash_sees_changes(void) {
+    printf("software renderer: every attribute of a shape that changes repaints it\n");
+    const int W = 256, H = 256;
+    unsigned char *A = malloc((size_t)W * H * 4);
+    unsigned char *B = malloc((size_t)W * H * 4);
+    CHECK(A && B);
+    cui_sw_renderer *ra = cui_sw_create();
+    cui_sw_renderer *rb = cui_sw_create();
+    cui_sw_set_threads(ra, 1);
+    cui_sw_set_threads(rb, 1);
+    cui_sw_set_incremental(ra, true);
+
+    cui_vertex q[4] = {
+        { 40, 40, 0, 0, -60, -60, 60, 60, 8, 8, 8, 8, 2, (float)CUI_SHADE_RRECT, { 80, 120, 200, 255 }, { 20, 30, 40, 255 } },
+        { 160, 40, 1, 0, 60, -60, 60, 60, 8, 8, 8, 8, 2, (float)CUI_SHADE_RRECT, { 80, 120, 200, 255 }, { 20, 30, 40, 255 } },
+        { 160, 160, 1, 1, 60, 60, 60, 60, 8, 8, 8, 8, 2, (float)CUI_SHADE_RRECT, { 80, 120, 200, 255 }, { 20, 30, 40, 255 } },
+        { 40, 160, 0, 1, -60, 60, 60, 60, 8, 8, 8, 8, 2, (float)CUI_SHADE_RRECT, { 80, 120, 200, 255 }, { 20, 30, 40, 255 } }
+    };
+    uint32_t qi[6] = { 0, 1, 2, 0, 2, 3 };
+    cui_vertex tri[3] = {
+        { 20, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (float)CUI_SHADE_SOLID, { 220, 60, 60, 255 }, { 0, 0, 0, 0 } },
+        { 120, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (float)CUI_SHADE_SOLID, { 220, 60, 60, 255 }, { 0, 0, 0, 0 } },
+        { 60, 120, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (float)CUI_SHADE_SOLID, { 220, 60, 60, 255 }, { 0, 0, 0, 0 } }
+    };
+    uint32_t ti[3] = { 0, 1, 2 };
+    cui_draw_cmd cmd = { { 0, 0, (float)W, (float)H }, 0, 0, 6 };
+    cui_draw_data dd = { 0 };
+    dd.clear_color = (cui_color){ 245, 245, 245, 255 };
+    dd.width_px = W; dd.height_px = H;
+    dd.commands = &cmd; dd.command_count = 1;
+    dd.vertices = q; dd.vertex_count = 4; dd.indices = qi; dd.index_count = 6;
+
+    for (int step = 0; step < 9; step++) {
+        if (step == 1) for (int i = 0; i < 4; i++) q[i].r_tl = 24;
+        if (step == 2) for (int i = 0; i < 4; i++) q[i].border = 8;
+        if (step == 3) for (int i = 0; i < 4; i++) q[i].border_color = (cui_color){ 240, 80, 40, 255 };
+        if (step == 4) { q[0].color = q[1].color = (cui_color){ 160, 80, 200, 255 }; }
+        if (step == 5) { q[2].color = q[3].color = (cui_color){ 40, 200, 120, 255 }; }
+        if (step == 6) for (int i = 0; i < 4; i++) { q[i].mode = (float)CUI_SHADE_SHADOW; q[i].border = 6; q[i].color = (cui_color){ 0, 0, 0, 120 }; }
+        if (step == 7) for (int i = 0; i < 4; i++) q[i].border = 18;
+        if (step == 8) for (int i = 0; i < 4; i++) q[i].color.a = 200;
+        cui_sw_render(ra, &dd, A, W, H, W * 4, CUI_SW_RGBA);
+        cui_sw_render(rb, &dd, B, W, H, W * 4, CUI_SW_RGBA);
+        CHECK(memcmp(A, B, (size_t)W * H * 4) == 0);
+    }
+    cmd.index_count = 3;
+    dd.vertices = tri; dd.vertex_count = 3; dd.indices = ti; dd.index_count = 3;
+    for (int step = 0; step < 3; step++) {
+        if (step == 1) tri[2].x = 96;
+        if (step == 2) tri[1].color = (cui_color){ 40, 160, 240, 255 };
+        cui_sw_render(ra, &dd, A, W, H, W * 4, CUI_SW_RGBA);
+        cui_sw_render(rb, &dd, B, W, H, W * 4, CUI_SW_RGBA);
+        CHECK(memcmp(A, B, (size_t)W * H * 4) == 0);
+    }
+    cui_sw_destroy(ra); cui_sw_destroy(rb);
+    free(A); free(B);
+}
+
 typedef struct { cui_rect recorded; bool painted; } sb_coord_probe;
 static void sb_coord_paint(cui_ctx *ui, cui_rect rect, void *u) {
     (void)ui;
@@ -21844,6 +21902,7 @@ int main(void) {
     test_spotlight_clip_and_smooth();
     test_sw_scroll_blit();
     test_sw_scroll_blit_horiz_and_coords();
+    test_sw_hash_sees_changes();
     test_sw_changed_runs();
     test_sw_blend_simd_exact();
     test_sw_texture_edges();

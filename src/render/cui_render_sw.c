@@ -1294,6 +1294,16 @@ static uint64_t cui__sw_hash_quad(const cui_vertex q[4], uint64_t seed) {
             h = cui__sw_mix(h, cui__sw_pack2f(q[2].x, q[2].y));
             return cui__sw_mix(h, (uint64_t)ca | ((uint64_t)cb << 32));
         }
+        /* cui__raster_quad reads the shape from the first corner, and one color for each of the top and the bottom */
+        if ((mode == CUI_SHADE_RRECT || mode == CUI_SHADE_SHADOW) && q[0].x < q[1].x && q[0].y < q[3].y &&
+            memcmp(&q[0].color, &q[1].color, 4) == 0 && memcmp(&q[2].color, &q[3].color, 4) == 0) {
+            uint32_t c3 = 0;
+            memcpy(&c3, &q[3].color, 4);
+            uint64_t h = cui__sw_mix(seed ^ 0x52ull, cui__sw_pack2f(q[0].x, q[0].y));
+            h = cui__sw_mix(h, cui__sw_pack2f(q[2].x, q[2].y));
+            h = cui__sw_hash_bytes(&q[0].lx, sizeof q[0] - offsetof(cui_vertex, lx), h);
+            return cui__sw_mix(h, c3);
+        }
     }
     const unsigned char *u = (const unsigned char *)q;
     size_t nwords = (4 * sizeof(cui_vertex)) / 8;
@@ -1333,6 +1343,16 @@ static void cui__sw_prim_bounds(const cui_vertex *verts, const uint32_t *ix, boo
 
 static uint64_t cui__sw_hash_prim(const cui_vertex *verts, const uint32_t *ix, bool is_quad, uint64_t seed) {
     if (is_quad) return cui__sw_hash_quad(&verts[ix[0]], seed);
+    if ((int)(verts[ix[0]].mode + 0.5f) == CUI_SHADE_SOLID) {   /* only the places and colors are read */
+        uint64_t t = seed ^ 0x54ull;
+        for (int i = 0; i < 3; i++) {
+            const cui_vertex *v = &verts[ix[i]];
+            uint32_t c = 0;
+            memcpy(&c, &v->color, 4);
+            t = cui__sw_mix(cui__sw_mix(t, cui__sw_pack2f(v->x, v->y)), c);
+        }
+        return t;
+    }
     uint64_t h = cui__sw_hash_bytes(&verts[ix[0]], sizeof verts[0], seed);
     h = cui__sw_hash_bytes(&verts[ix[1]], sizeof verts[0], h);
     return cui__sw_hash_bytes(&verts[ix[2]], sizeof verts[0], h);
