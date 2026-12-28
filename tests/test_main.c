@@ -19793,6 +19793,36 @@ static void test_sw_texture_edges(void) {
     r.texture_destroy(r.user, c.quad);
     cui_sw_destroy(sw);
 }
+/* coordinates outside a texture read its edge texels: an update of those draws the image again */
+static void build_swtex_outside(cui_ctx *ui, void *u) {
+    swtex_ctx *c = u;
+    cui_draw_image(ui, c->quad, (cui_rect){ 0, 0, 40, 40 }, (cui_rect){ 1.5f, 0, 0.5f, 1 }, CUI_CORNERS(0), CUI_RGB(0xffffff));
+}
+static void test_sw_texture_outside(void) {
+    printf("software renderer: a new edge texel repaints an image that reads past the edge\n");
+    cui_sw_renderer *sw = cui_sw_create();
+    cui_sw_set_incremental(sw, true);
+    cui_renderer_iface r = cui_sw_iface(sw);
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r });
+    cui_set_viewport(ui, 100, 50, 1);
+    swtex_ctx c = { 0, 0 };
+    unsigned char dark[4 * 4 * 4], lit[4 * 4];
+    for (int i = 0; i < 4 * 4 * 4; i++) dark[i] = i % 4 == 3 ? 255 : 0;
+    memset(lit, 255, sizeof lit);
+    c.quad = r.texture_create(r.user, 4, 4, CUI_TEXTURE_RGBA8, dark);
+    run(ui, build_swtex_outside, &c, 1);
+    unsigned char *px = calloc(100 * 50, 4);
+    cui_sw_render(sw, cui_get_draw_data(ui), px, 100, 50, 400, CUI_SW_RGBA);
+    CHECK(px[(20 * 100 + 20) * 4] == 0);
+    r.texture_update(r.user, c.quad, 3, 0, 1, 4, lit, 4);   /* the last column */
+    run(ui, build_swtex_outside, &c, 1);
+    cui_sw_render(sw, cui_get_draw_data(ui), px, 100, 50, 400, CUI_SW_RGBA);
+    CHECK(px[(20 * 100 + 20) * 4] == 255);
+    free(px);
+    cui_destroy(ui);
+    r.texture_destroy(r.user, c.quad);
+    cui_sw_destroy(sw);
+}
 
 /* ---- the emoji texture goes when no emoji is drawn for a while ---- */
 static cui_renderer_iface et_inner;
@@ -21545,6 +21575,7 @@ int main(void) {
     test_spotlight_clip_and_smooth();
     test_sw_scroll_blit();
     test_sw_texture_edges();
+    test_sw_texture_outside();
     test_emoji_release();
     test_planning();
     test_read_only_plan_activation();
