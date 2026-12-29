@@ -22,7 +22,7 @@
  *   theme                            cui_theme.c, plus cui__fs and cui__emphasis
  *   user-facing text                 cui_strings.c (month and weekday names, for translation)
  *   shared widget pieces             cui_widgets.c, cui_controls.c, cui_overlay.c...
- *   text editing primitives          cui_textedit.c (shared with the code editor)
+ *   text editing primitives          cui_textedit.c (shared with the code and rich text editors)
  *   syntax highlighting              cui_code.c (code block, code editor, diff viewer)
  *
  * Naming: cui__ for internal functions, CUI__ for internal constants and macros, cui_ for
@@ -54,6 +54,13 @@
 #define CUI_COUNTOF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static inline float cui__clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
+/* the value of a hexadecimal digit, or -1 */
+static inline int cui__hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
 static inline float cui__lerp(float a, float b, float t) { return a + (b - a) * t; }
 static inline bool cui__rect_contains(cui_rect r, float x, float y) {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
@@ -1040,7 +1047,19 @@ void cui__paint_sheen(cui_ctx *ui, cui_node *n, void *data);   /* data: float st
 cui_color cui__legible(cui_color fg, cui_color bg, float ratio);
 cui_color cui__shade(cui_color c, float L, float chroma_mul);
 
-/* ---- text editing primitives (cui_textedit.c), shared with the code editor ---- */
+/* Glyphs the icon font does not carry: the four alignments and "fit". cui__cv_glyph_on (cui_canvas.c)
+ * lays one over node `anchor`, a button built with an empty icon. */
+typedef enum { CUI__CV_ALIGN_LEFT, CUI__CV_ALIGN_CENTER, CUI__CV_ALIGN_RIGHT, CUI__CV_ALIGN_JUSTIFY, CUI__CV_FIT } cui__cv_glyph_kind;
+void cui__cv_glyph_on(cui_ctx *ui, int anchor, int kind, float size, cui_color c);
+
+/* slants the glyphs drawn since vertex v0 around the baseline (about 11 degrees): a synthesized italic */
+static inline void cui__shear_text(cui_ctx *ui, int v0, float base) {
+    cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
+    float by = base * ui->scale * x.scale + x.oy;
+    for (int v = v0; v < ui->dl.vtx_count; v++) ui->dl.vtx[v].x += 0.2f * (by - ui->dl.vtx[v].y);
+}
+
+/* ---- text editing primitives (cui_textedit.c), shared with the code editor and the rich text editor ---- */
 #define CUI__UNDO_MAX 48
 typedef struct cui_edit_state {
     int cursor, anchor;        /* byte offsets */

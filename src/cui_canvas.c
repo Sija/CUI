@@ -9,9 +9,7 @@
 /* Shared pieces                                                            */
 /* ------------------------------------------------------------------------ */
 
-/* Glyphs the icon font does not carry: the four alignments and "fit", drawn
- * on a 24 point grid like the Lucide icons beside them. */
-typedef enum { CUI__CV_ALIGN_LEFT, CUI__CV_ALIGN_CENTER, CUI__CV_ALIGN_RIGHT, CUI__CV_ALIGN_JUSTIFY, CUI__CV_FIT } cui__cv_glyph_kind;
+/* the glyphs of cui__cv_glyph_on, on a 24 point grid like the Lucide icons beside them */
 typedef struct { int anchor; int kind; float size; cui_color c; } cui__cv_glyph;
 
 static void cui__paint_cv_glyph(cui_ctx *ui, cui_node *n, void *data) {
@@ -43,8 +41,7 @@ static void cui__paint_cv_glyph(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
-/* lay a glyph over node `anchor` (a button built with an empty icon) */
-static void cui__cv_glyph_on(cui_ctx *ui, int anchor, int kind, float size, cui_color c) {
+void cui__cv_glyph_on(cui_ctx *ui, int anchor, int kind, float size, cui_color c) {
     int m = cui__absolute(ui, 0, 0, 0, 0, 0);
     ui->nodes[m].abs_anchor = anchor;
     ui->nodes[m].flags |= CUI_NF_OVERLAY;

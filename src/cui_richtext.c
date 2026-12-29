@@ -8,7 +8,6 @@
 #endif
 
 #define RT_SALT      0x521C4E01u
-#define RT_SHEAR     0.2f
 #define RT_BAR_W     12.0f
 #define RT_PAD_X     20.0f
 #define RT_PAD_Y     16.0f
@@ -426,12 +425,6 @@ static bool rt_ieq(const char *a, int alen, const char *lit) {
     return rt_ieqn(a, alen, lit, (int)strlen(lit));
 }
 
-static int rt_hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
 
 /* Decode an HTML entity starting at s[i] == '&'. Returns bytes consumed in s, writes UTF-8 into out. */
 static int rt_decode_entity(const char *s, int n, int i, char out[8], int *out_len, bool *is_nbsp) {
@@ -447,7 +440,7 @@ static int rt_decode_entity(const char *s, int n, int i, char out[8], int *out_l
         if (el >= 3 && (e[1] == 'x' || e[1] == 'X')) {
             ok = true;
             for (int k = 2; k < el; k++) {
-                int d = rt_hex_digit(e[k]);
+                int d = cui__hex_value(e[k]);
                 if (d < 0) { ok = false; break; }
                 if (cp <= 0x10FFFF) cp = cp * 16 + (uint32_t)d;
             }
@@ -540,7 +533,7 @@ static bool rt_parse_css_color(const char *s, int len, uint8_t *r, uint8_t *g, u
     while (len > 0 && rt_ws((unsigned char)s[len - 1])) len--;
     if (len == 7 && s[0] == '#') {
         int v[6];
-        for (int k = 0; k < 6; k++) { v[k] = rt_hex_digit(s[k + 1]); if (v[k] < 0) return false; }
+        for (int k = 0; k < 6; k++) { v[k] = cui__hex_value(s[k + 1]); if (v[k] < 0) return false; }
         *r = (uint8_t)(v[0] * 16 + v[1]);
         *g = (uint8_t)(v[2] * 16 + v[3]);
         *b = (uint8_t)(v[4] * 16 + v[5]);
@@ -548,7 +541,7 @@ static bool rt_parse_css_color(const char *s, int len, uint8_t *r, uint8_t *g, u
     }
     if (len == 4 && s[0] == '#') {
         int v[3];
-        for (int k = 0; k < 3; k++) { v[k] = rt_hex_digit(s[k + 1]); if (v[k] < 0) return false; }
+        for (int k = 0; k < 3; k++) { v[k] = cui__hex_value(s[k + 1]); if (v[k] < 0) return false; }
         *r = (uint8_t)(v[0] * 17); *g = (uint8_t)(v[1] * 17); *b = (uint8_t)(v[2] * 17);
         return true;
     }
@@ -2428,12 +2421,6 @@ typedef struct {
     cui_color fg, fg2, link_c, code_bg, code_block_bg, quote_rail, rule_c, sel_c, caret_c, muted_c, bar_c, border_c;
 } rt_paint_data;
 
-static void rt_shear(cui_ctx *ui, int v0, float base) {
-    cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
-    float by = base * ui->scale * x.scale + x.oy;
-    for (int v = v0; v < ui->dl.vtx_count; v++) ui->dl.vtx[v].x += RT_SHEAR * (by - ui->dl.vtx[v].y);
-}
-
 static cui_color rt_paint_mark_color(cui_ctx *ui, const rt_paint_data *p, rt_mark m, uint8_t bk) {
     if (m.link >= 0) return p->link_c;
     if (m.tone >= 1 && m.tone < 8) return cui__tone_color(ui, rt_palette[m.tone]);
@@ -2604,7 +2591,7 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
                 float tx = sx + ((bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE) && s->code_lead) ? rt_code_pad(p->fonts.body_size) : 0);
                 int v0 = ui->dl.vtx_count;
                 cui__draw_text_line(ui, font, sz, tx, base - cui__font_ascent(ui, font, sz), col, btxt + s->off, s->len, bk == RT_BK_CODE);
-                if (synth_it) rt_shear(ui, v0, base);
+                if (synth_it) cui__shear_text(ui, v0, base);
                 if (s->mark.flags & RT_M_STRIKE) {
                     cui_draw_rect(ui, (cui_rect){ sx, base - sz * 0.30f, s->w, th }, CUI_CORNERS(0), col);
                 }
@@ -2677,49 +2664,27 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
     cui_pop_clip(ui);
 }
 
-/* Custom glyphs for toolbar buttons not in Lucide (strikethrough, alignment) */
-typedef struct { int anchor; int kind; cui_color c; } rt_tb_glyph;
-enum { RT_G_STRIKE = 0, RT_G_AL_LEFT, RT_G_AL_CENTER, RT_G_AL_RIGHT, RT_G_AL_JUSTIFY };
+/* the strikethrough glyph, which the icon font does not carry, over the button `anchor` */
+typedef struct { int anchor; cui_color c; } rt_strike_glyph;
 
-static void rt_paint_tb_glyph(cui_ctx *ui, cui_node *n, void *data) {
+static void rt_paint_strike_glyph(cui_ctx *ui, cui_node *n, void *data) {
     (void)n;
-    rt_tb_glyph *g = data;
+    rt_strike_glyph *g = data;
     const cui_node *a = &ui->nodes[g->anchor];
     cui_color c = g->c;
     c.a = (uint8_t)(c.a * a->opacity);
-    if (g->kind == RT_G_STRIKE) {
-        float cx = a->rect.x + a->rect.w * 0.5f;
-        float cy = a->rect.y + a->rect.h * 0.5f;
-        cui__draw_text_at(ui, CUI_FONT_MEDIUM, 13.5f, cx, cy, CUI__AT_CENTER, c, "S", false);
-        cui_draw_rect(ui, (cui_rect){ cx - 6.0f, cy - 0.5f, 12.0f, 1.4f }, CUI_CORNERS(0.5f), c);
-        return;
-    }
-    int ak = g->kind - RT_G_AL_LEFT;
-    static const float spans[4][3][2] = {
-        { { 3, 21 }, { 3, 15 }, { 3, 18 } },
-        { { 3, 21 }, { 6, 18 }, { 5, 19 } },
-        { { 3, 21 }, { 9, 21 }, { 6, 21 } },
-        { { 3, 21 }, { 3, 21 }, { 3, 21 } },
-    };
-    float s = 15.0f / 24.0f;
-    float ox = roundf(a->rect.x + a->rect.w * 0.5f) - 12 * s;
-    float oy = roundf(a->rect.y + a->rect.h * 0.5f) - 12 * s;
-    float t = 1.45f;
-    for (int row = 0; row < 3; row++) {
-        float x0 = ox + spans[ak][row][0] * s;
-        float x1 = ox + spans[ak][row][1] * s;
-        float y = oy + (6 + 6 * row) * s;
-        cui_draw_rect(ui, (cui_rect){ x0, y - t * 0.5f, x1 - x0, t }, CUI_CORNERS(t * 0.5f), c);
-    }
+    float cx = a->rect.x + a->rect.w * 0.5f, cy = a->rect.y + a->rect.h * 0.5f;
+    cui__draw_text_at(ui, CUI_FONT_MEDIUM, 13.5f, cx, cy, CUI__AT_CENTER, c, "S", false);
+    cui_draw_rect(ui, (cui_rect){ cx - 6.0f, cy - 0.5f, 12.0f, 1.4f }, CUI_CORNERS(0.5f), c);
 }
 
-static void rt_tb_glyph_on(cui_ctx *ui, int anchor, int kind, cui_color c) {
+static void rt_strike_glyph_on(cui_ctx *ui, int anchor, cui_color c) {
     int m = cui__absolute(ui, 0, 0, 0, 0, 0);
     ui->nodes[m].abs_anchor = anchor;
     ui->nodes[m].flags |= CUI_NF_OVERLAY;
-    rt_tb_glyph *g = CUI_PAINT_DATA(ui, rt_tb_glyph);
-    g->anchor = anchor; g->kind = kind; g->c = c;
-    ui->nodes[m].paint = rt_paint_tb_glyph;
+    rt_strike_glyph *g = CUI_PAINT_DATA(ui, rt_strike_glyph);
+    g->anchor = anchor; g->c = c;
+    ui->nodes[m].paint = rt_paint_strike_glyph;
     ui->nodes[m].paint_data = g;
     ui->last_node = anchor;
 }
@@ -3023,7 +2988,7 @@ static void rt_build_toolbar(rt_frame *F) {
         if (rt_tb_icon_btn(ui, "strike", "", on, dis, "Strikethrough", rt_key_label(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_X))) {
             rt_begin_edit(F, 3); rt_toggle_flag(st, RT_M_STRIKE); rt_commit(F); ui->focus = F->body_id;
         }
-        rt_tb_glyph_on(ui, ui->last_node, RT_G_STRIKE, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
+        rt_strike_glyph_on(ui, ui->last_node, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
     }
     if (rt_tb_icon_btn(ui, "code", CUI_ICON_CODE, (cur_m.flags & RT_M_CODE) != 0, dis, "Inline code", rt_key_label(ui, CUI_MOD_PRIMARY, CUI_KEY_E))) {
         rt_begin_edit(F, 3); rt_toggle_flag(st, RT_M_CODE); rt_commit(F); ui->focus = F->body_id;
@@ -3108,7 +3073,7 @@ static void rt_build_toolbar(rt_frame *F) {
             cui__popup_set(ui, apid, !open);
         }
         cui_id atid = ui->last_id;
-        rt_tb_glyph_on(ui, ui->last_node, RT_G_AL_LEFT + al, CUI_C(ui, FOREGROUND));
+        cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + al, 16, CUI_C(ui, FOREGROUND));
         if (cui__popup_begin(ui, apid, atid, CUI_PLACE_BOTTOM_START, 0, 4, 0, false)) {
             int row = cui__node_new(ui, 0);
             ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = 2;
@@ -3122,7 +3087,7 @@ static void rt_build_toolbar(rt_frame *F) {
                     cui__popup_set(ui, apid, false);
                     ui->focus = F->body_id;
                 }
-                rt_tb_glyph_on(ui, ui->last_node, RT_G_AL_LEFT + k, CUI_C(ui, FOREGROUND));
+                cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + k, 16, CUI_C(ui, FOREGROUND));
             }
             cui__close(ui);
             cui__popup_end(ui);
