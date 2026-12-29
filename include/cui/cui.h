@@ -5758,15 +5758,16 @@ typedef struct cui_draw_cmd {
 /* Optional hint describing a vertical or horizontal scroll area that moved by
  * whole pixels since the previous frame. Valid until the next cui_begin_frame.
  * Renderers may ignore hints and draw `commands` normally; an incremental
- * renderer must validate the hint before shifting pixels. */
+ * renderer must validate the hint before shifting pixels. Exactly one of dx_px
+ * and dy_px is not 0: skip a hint with a dx_px if you only shift rows. */
 typedef struct cui_scroll_blit {
     cui_id id;
     int x0, y0, x1, y1;         /* half-open [x0, x1) x [y0, y1) clipped viewport, framebuffer pixels */
     int dy_px;                  /* new_scroll_y - old_scroll_y in framebuffer pixels (positive shifts content up) */
     int scroll_y_px;            /* current vertical scroll offset in framebuffer pixels */
     int cmd_first, cmd_last;    /* half-open [cmd_first, cmd_last) range in commands (cmd_last is exclusive) */
-    int dx_px;                  /* visual horizontal shift in framebuffer pixels (positive shifts content left) */
-    int scroll_x_px;            /* current visual horizontal scroll offset in framebuffer pixels */
+    int dx_px;                  /* the same sideways: positive shifts content left, also in right-to-left text */
+    int scroll_x_px;            /* current sideways offset in framebuffer pixels, at most 0 in right-to-left text */
 } cui_scroll_blit;
 
 typedef struct cui_draw_data {
