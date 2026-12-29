@@ -1603,12 +1603,23 @@ bool cui__plat_present_part(cui_app *app, const void *bgra, int w, int h, int st
 /* ---- init / shutdown ---- */
 
 #if defined(__ANDROID_API__) && __ANDROID_API__ >= 24
+/* A frame callback on its way. It cannot be taken back, so it owns this and frees it; owner is
+ * NULL once the app it belonged to is gone. */
 struct cui__android_chor {
     cui__android *owner;
 };
 
-static void cui__android_chor_cb(long frameTimeNanos, void *data) {
-    (void)frameTimeNanos;
+/* The 64-bit call replaces the one of API 24, which newer NDKs mark as deprecated. */
+#if __ANDROID_API__ >= 29
+#define CUI__ANDROID_POST_FRAME AChoreographer_postFrameCallback64
+typedef int64_t cui__android_nanos;
+#else
+#define CUI__ANDROID_POST_FRAME AChoreographer_postFrameCallback
+typedef long cui__android_nanos;
+#endif
+
+static void cui__android_chor_cb(cui__android_nanos when, void *data) {
+    (void)when;
     cui__android_chor *c = (cui__android_chor *)data;
     if (c->owner) {
         c->owner->chor_pending = NULL;
@@ -1617,6 +1628,8 @@ static void cui__android_chor_cb(long frameTimeNanos, void *data) {
     free(c);
 }
 
+/* Waits for the display's next refresh. None comes while the screen is off or the app is in the
+ * background, so it gives up after 50 ms; the callback then stays posted for the next call. */
 static bool cui__android_sw_vsync_wait(cui_app *app) {
     cui__android *a = cui__a(app);
     if (!a) return false;
@@ -1628,7 +1641,7 @@ static bool cui__android_sw_vsync_wait(cui_app *app) {
         c->owner = a;
         a->chor_pending = c;
         a->chor_done = false;
-        AChoreographer_postFrameCallback(ch, cui__android_chor_cb, c);
+        CUI__ANDROID_POST_FRAME(ch, cui__android_chor_cb, c);
     } else {
         a->chor_done = false;
     }
