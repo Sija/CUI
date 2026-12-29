@@ -4933,6 +4933,51 @@ static void test_palette_close(void) {
     cui_destroy(ui);
 }
 
+typedef struct { bool open, in_bar, menu_shown; int item, selected; } palette_menu_case;
+
+static void build_palette_menu(cui_ctx *ui, void *user) {
+    palette_menu_case *c = user;
+    static const cui_command commands[2] = { { .title = "Open" }, { .title = "Save" } };
+    static const char *items[2] = { "Rename", "Delete" };
+    bool shown = false;
+    if (c->in_bar) {
+        cui_menu_bar_begin(ui, "bar", NULL);
+        shown = cui_menu_bar_menu_begin(ui, "File", NULL);
+    } else {
+        shown = cui_menu_begin(ui, "File", NULL);
+    }
+    c->menu_shown = shown;
+    if (shown) {
+        for (int i = 0; i < 2; i++) if (cui_menu_item(ui, items[i])) c->item = i;
+        if (c->in_bar) cui_menu_bar_menu_end(ui); else cui_menu_end(ui);
+    }
+    if (c->in_bar) cui_menu_bar_end(ui);
+    int k = cui_command_palette(ui, &c->open, commands, 2);
+    if (k >= 0) c->selected = k;
+}
+
+/** The keys belong to the palette alone, also when a menu was open before it. */
+static void test_palette_over_menu(void) {
+    printf("command palette: takes the keys from an open menu\n");
+    for (int in_bar = 0; in_bar < 2; in_bar++) {
+        for (int cancel = 0; cancel < 2; cancel++) {
+            cui_ctx *ui = new_ctx();
+            palette_menu_case c = { .in_bar = in_bar, .item = -1, .selected = -1 };
+            run(ui, build_palette_menu, &c, 2);
+            click_at(ui, build_palette_menu, &c, 20, 14);
+            key(ui, build_palette_menu, &c, CUI_KEY_DOWN, 0);
+            CHECK(c.menu_shown);
+            c.open = true;
+            run(ui, build_palette_menu, &c, 60);
+            CHECK(!c.menu_shown);
+            key(ui, build_palette_menu, &c, CUI_KEY_DOWN, 0);
+            key(ui, build_palette_menu, &c, cancel ? CUI_KEY_ESCAPE : CUI_KEY_ENTER, 0);
+            CHECK(!c.open && c.item == -1 && c.selected == (cancel ? -1 : 1));
+            cui_destroy(ui);
+        }
+    }
+}
+
 typedef struct { bool open; int selected; char query[1100]; char after[1100]; char trace[1100 + 5]; } palette_query_case;   /* trace: "Open " and the query */
 
 /** Read the query first, then offer a command built from it, as an app adding "Open <query>" does. */
@@ -20028,6 +20073,7 @@ int main(void) {
     test_baseline_spacer();
     test_expandable_focus();
     test_palette_close();
+    test_palette_over_menu();
     test_palette_query();
     test_confirm_popover_keyboard();
     test_checklist();

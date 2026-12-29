@@ -508,7 +508,7 @@ if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_K)) palette = true;
 int chosen = cui_command_palette(ui, &palette, commands, 2);   /* index or -1 */
 ```
 
-Fuzzy search with ranking, grouped results, Up/Down to move, Enter to run, Esc to close.
+Fuzzy search with ranking, grouped results, Up/Down to move, Enter to run, Esc to close. Opening the palette closes any open menu or popover, so the keys are its own.
 
 Returns the index of the chosen command in your array, on the frame it is chosen, and -1 otherwise. `palette` is your `bool`: the palette shows while it is true, and choosing a command, a click outside and the close key set it to false. Each `cui_command` is a title, an icon, a group and a shortcut, and any but the title may be `NULL`. Group headings show while the search is empty, one above each run of commands with the same group, so keep those commands next to each other in the array. The shortcut is only shown as a hint: binding it is `cui_shortcut` in your own code.
 
