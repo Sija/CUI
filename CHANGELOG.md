@@ -27,7 +27,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 - Text area: Enter at the end of the text moves the caret down one line. It went down two, and back up one with the next letter. The chat composer grew by two lines in the same way ([#365](https://github.com/yappologistic/CUI/pull/365)).
 - Tooltip: a button shows none while the menu or popover that it opened is open ([#366](https://github.com/yappologistic/CUI/pull/366)).
-- Spotlight card: the pointer glow now stays inside the card's rounded corners, and both the glow and the lit border fade smoothly in a single pass instead of stepped bands.
+- Spotlight card: the light under the pointer stays inside the rounded corners, and the lit edge fades out smoothly instead of in steps ([#363](https://github.com/yappologistic/CUI/pull/363)).
 - Key-value editor: the checkboxes are level with the middle of their rows ([#258](https://github.com/yappologistic/CUI/pull/258), [#256](https://github.com/yappologistic/CUI/issues/256)).
 - Filter bar: opening the Filter menu no longer changes the height of the bar, and the last item of the menu is centered in its row ([#260](https://github.com/yappologistic/CUI/pull/260), [#259](https://github.com/yappologistic/CUI/issues/259)).
 - Data grid: Shift+click on a row's checkbox selects the range from the last clicked row, as it does on the rest of the row, and a click on a checkbox updates `anchor` ([#262](https://github.com/yappologistic/CUI/pull/262), [#261](https://github.com/yappologistic/CUI/issues/261)).

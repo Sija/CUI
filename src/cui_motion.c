@@ -433,23 +433,89 @@ void cui_gradient_text_ex(cui_ctx *ui, const char *text, const cui_gradient_text
 typedef struct { float hover; float mx, my; bool init; } cui__spot_state;
 typedef struct { float hover, mx, my; cui_color c; cui_corners radius; bool beam; float t; } cui__spot_paint;
 
-static void cui__lit_border(cui_ctx *ui, cui_rect r, cui_corners rad, float cx, float cy, float reach, cui_color c) {
-    cui__draw_lit_border(ui, r, rad, (cui_vec2){ cx, cy }, reach, 1.5f, c);
+/* A round light in the rounded box r, brightest at (x, y) and out at the distance reach. */
+static void cui__lit_area(cui_ctx *ui, cui_rect r, cui_corners rad, float x, float y, float reach, cui_color c) {
+    enum { SEG = 36, RINGS = 12 };
+    cui_cvert v[1 + RINGS * SEG];
+    uint32_t idx[SEG * 3 + (RINGS - 1) * SEG * 6];
+    int ni = 0;
+    v[0] = (cui_cvert){ x, y, c };
+    for (int i = 0; i < RINGS; i++) {
+        float t = (float)(i + 1) / RINGS, k = 1 - t * t;
+        for (int j = 0; j < SEG; j++) {
+            float a = 2 * CUI_PI * (float)j / SEG;
+            v[1 + i * SEG + j] = (cui_cvert){ x + cosf(a) * reach * t, y + sinf(a) * reach * t, cui_alpha(c, k * k * k) };
+            uint32_t p = (uint32_t)(1 + i * SEG + j), q = (uint32_t)(1 + i * SEG + (j + 1) % SEG);   /* here and the next one on the ring */
+            if (i == 0) { idx[ni++] = 0; idx[ni++] = p; idx[ni++] = q; continue; }
+            uint32_t f[6] = { p - SEG, p, q, p - SEG, q, q - SEG };
+            memcpy(idx + ni, f, sizeof f);
+            ni += 6;
+        }
+    }
+    cui__draw_triangles_cut(ui, r, rad, v, (int)CUI_COUNTOF(v), idx, ni);
+}
+
+/* The edge of the rounded box r, lit from (x, y) up to the distance reach. It is a band along the
+ * edge, cut to the box: only its inner side needs vertices for a soft edge. */
+static void cui__lit_border(cui_ctx *ui, cui_rect r, cui_corners rad, float x, float y, float reach, cui_color c) {
+    enum { ARC = 10, SIDE = 24, STEPS = 4 * (ARC + 1 + SIDE + 1) };
+    const float bw = 1.5f, px = 0.5f / ui->scale;
+    float m = CUI_MIN(r.w, r.h) * 0.5f;
+    if (m <= bw + px) return;
+    const float corner[4] = { rad.tl, rad.tr, rad.br, rad.bl };
+    float ex[4], ey[4], er[4];   /* the arc of each corner. A square one gets a small arc, and the cut squares it */
+    for (int q = 0; q < 4; q++) {
+        er[q] = CUI_CLAMP(corner[q], bw + px, m);
+        ex[q] = q == 1 || q == 2 ? r.x + r.w - er[q] : r.x + er[q];
+        ey[q] = q >= 2 ? r.y + r.h - er[q] : r.y + er[q];
+    }
+    cui_cvert v[STEPS * 3];
+    uint32_t idx[STEPS * 12];
+    int n = 0, ni = 0;
+    for (int q = 0; q < 4; q++) {
+        float a0 = CUI_PI * (1 + 0.5f * (float)q), out = er[q] * 0.5f + 2;   /* past the corner of a square box */
+        float nx = cosf(a0 + CUI_PI * 0.5f), ny = sinf(a0 + CUI_PI * 0.5f);  /* out of the side after the corner */
+        float sx = ex[q] + nx * er[q], sy = ey[q] + ny * er[q];              /* where that side starts; it runs along (-ny, nx) */
+        int o = (q + 1) % 4;
+        float len = fabsf(ny) > 0.5f ? fabsf(ex[o] - ex[q]) : fabsf(ey[o] - ey[q]);
+        float at = (y - sy) * nx - (x - sx) * ny;                            /* the light's place along it */
+        for (int k = 0; k < ARC + 1 + SIDE + 1; k++) {
+            float dx = nx, dy = ny, bx, by;
+            if (k <= ARC) {
+                float a = a0 + CUI_PI * 0.5f * (float)k / ARC;
+                dx = cosf(a); dy = sinf(a);
+                bx = ex[q] + dx * er[q]; by = ey[q] + dy * er[q];
+            } else {   /* steps only where the light reaches */
+                float d = cui__clampf(at + reach * (2.0f * (float)(k - ARC - 1) / SIDE - 1), 0, len);
+                bx = sx - ny * d; by = sy + nx * d;
+            }
+            float u = cui__clampf(1 - hypotf(bx - x, by - y) / reach, 0, 1);
+            /* as thin layers of the color add up: about two thirds of it at most */
+            cui_color lit = cui_alpha(c, 1 - expf(-u * u * (3 - 2 * u)));
+            v[n * 3] = (cui_cvert){ bx + dx * out, by + dy * out, lit };
+            v[n * 3 + 1] = (cui_cvert){ bx - dx * (bw - px), by - dy * (bw - px), lit };
+            v[n * 3 + 2] = (cui_cvert){ bx - dx * (bw + px), by - dy * (bw + px), cui_alpha(c, 0) };
+            n++;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        uint32_t p = (uint32_t)i * 3, q = (uint32_t)((i + 1) % n) * 3;
+        if (!v[p].c.a && !v[q].c.a) continue;
+        uint32_t f[12] = { p, q, q + 1, p, q + 1, p + 1, p + 1, q + 1, q + 2, p + 1, q + 2, p + 2 };
+        memcpy(idx + ni, f, sizeof f);
+        ni += 12;
+    }
+    cui__draw_triangles_cut(ui, r, rad, v, n * 3, idx, ni);
 }
 
 static void cui__paint_spot_under(cui_ctx *ui, cui_node *n, void *data) {
     cui__spot_paint *p = data;
     if (p->hover <= 0.01f) return;
-    cui_rect r = n->parent >= 0 ? ui->nodes[n->parent].rect : n->rect;
-    if (r.w <= 2 || r.h <= 2) return;
-    cui_rect inner = { r.x + 1, r.y + 1, r.w - 2, r.h - 2 };
-    cui_corners irad = {
-        CUI_MAX(0.0f, p->radius.tl - 1.0f), CUI_MAX(0.0f, p->radius.tr - 1.0f),
-        CUI_MAX(0.0f, p->radius.br - 1.0f), CUI_MAX(0.0f, p->radius.bl - 1.0f)
-    };
+    cui_rect r = ui->nodes[n->parent].rect;   /* the card, which can have a new size in this frame; the light stays inside its border */
+    cui_corners rad = { CUI_MAX(0.0f, p->radius.tl - 1), CUI_MAX(0.0f, p->radius.tr - 1), CUI_MAX(0.0f, p->radius.br - 1), CUI_MAX(0.0f, p->radius.bl - 1) };
     float R = CUI_MIN(220.0f, CUI_MAX(r.w, r.h) * 0.45f);
-    cui__draw_radial_glow(ui, inner, irad, (cui_vec2){ p->mx, p->my }, R * 1.15f,
-                          cui_alpha(p->c, (ui->mode == CUI_THEME_DARK ? 0.16f : 0.1f) * p->hover));
+    cui__lit_area(ui, cui__rect_inset(r, 1), rad, p->mx, p->my, R * 1.15f,
+                  cui_alpha(p->c, (ui->mode == CUI_THEME_DARK ? 0.16f : 0.1f) * p->hover));
 }
 
 static void cui__paint_spot_over(cui_ctx *ui, cui_node *n, void *data) {
