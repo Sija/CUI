@@ -20580,11 +20580,11 @@ static void test_rich_editor(void) {
     CHECK(strstr(c.html, "<pre><code>\nfirst</code></pre>") != NULL);
 
     /* significant spaces survive serialize + undo/redo reparse */
-    snprintf(c.html, sizeof c.html, "");
+    c.html[0] = 0;
     run(ui, build_rt_test, &c, 2);
     type(ui, build_rt_test, &c, " a  b ");
     CHECK(strstr(c.html, "&nbsp;") != NULL);
-    char saved_sp[256];
+    static char saved_sp[sizeof c.html];
     snprintf(saved_sp, sizeof saved_sp, "%s", c.html);
     key(ui, build_rt_test, &c, CUI_KEY_Z, CUI_MOD_PRIMARY);
     key(ui, build_rt_test, &c, CUI_KEY_Y, CUI_MOD_PRIMARY);
@@ -21010,7 +21010,7 @@ static void test_rich_editor(void) {
     key(ui, build_rt_test, &c, CUI_KEY_ENTER, 0);
     CHECK(strcmp(c.html, "<blockquote></blockquote>\n<blockquote>q</blockquote>") == 0 && c.r.block_count == 2);
     {
-        char saved_bq[256];
+        static char saved_bq[sizeof c.html];
         snprintf(saved_bq, sizeof saved_bq, "%s", c.html);
         cui_ctx *ui2 = new_ctx();
         rt_test_ctx c2;
@@ -21190,6 +21190,119 @@ static void test_rich_editor(void) {
     cui_destroy(ui);
 }
 
+/** The sum of the x of everything drawn: equal when two layouts put the same glyphs in the same places. */
+static double drawn_x(cui_ctx *ui) {
+    const cui_draw_data *d = cui_get_draw_data(ui);
+    double sum = 0;
+    for (int i = 0; i < d->vertex_count; i++) sum += d->vertices[i].x;
+    return sum;
+}
+
+/** What the rich editor keeps, what it reports as not kept, and what must not write the HTML anew. */
+static void test_rich_editor_keeps(void) {
+    printf("rich editor: unsupported structure, no rewrite without a change, Tab in code, fonts, large paste\n");
+    static rt_test_ctx c;
+    /* structure that a flat list of blocks cannot hold is reported before the first edit */
+    static const struct { const char *html; bool lost; int blocks; } k[] = {
+        { "<ul><li><p>a</p></li><li>b</li></ul>", false, 2 },
+        { "<ul><li><p>a</p><p>b</p></li></ul>", true, 2 },
+        { "<ul><li>a<h2>b</h2></li></ul>", true, 2 },
+        { "<blockquote><p>a</p></blockquote>", false, 1 },
+        { "<blockquote><p>a</p><p>b</p></blockquote>", true, 2 },
+        { "<blockquote><h2>a</h2></blockquote>", true, 1 },
+        { "<blockquote><ul><li>a</li></ul></blockquote>", true, 1 },
+        { "<blockquote>a<hr></blockquote>", true, 2 },
+        { "<ol><li>a</li></ol><ol><li>b</li></ol>", true, 2 },
+        { "<ol><li>a</li></ol><ul><li>b</li></ul><ol><li>c</li></ol>", false, 3 },
+        { "<blockquote>a</blockquote><blockquote>b</blockquote>", false, 2 },
+    };
+    for (int i = 0; i < (int)(sizeof k / sizeof k[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        memset(&c, 0, sizeof c);
+        c.autofocus = true;
+        snprintf(c.html, sizeof c.html, "%s", k[i].html);
+        run(ui, build_rt_test, &c, 3);
+        CHECK(c.r.has_unsupported == k[i].lost && c.r.block_count == k[i].blocks);
+        /* what an edit writes is always supported and reads back as the same blocks */
+        type(ui, build_rt_test, &c, "x");
+        CHECK(c.r.changed && !c.r.has_unsupported);
+        cui_destroy(ui);
+        ui = new_ctx();
+        run(ui, build_rt_test, &c, 3);
+        CHECK(!c.r.has_unsupported && c.r.block_count == k[i].blocks);
+        cui_destroy(ui);
+    }
+
+    /* a mark for the next letter, or the style a block has already, does not touch the buffer */
+    cui_ctx *ui = new_ctx();
+    memset(&c, 0, sizeof c);
+    c.autofocus = true;
+    static const char src[] = "<p>a<img src=x></p><p>b</p>";
+    snprintf(c.html, sizeof c.html, "%s", src);
+    run(ui, build_rt_test, &c, 3);
+    key(ui, build_rt_test, &c, CUI_KEY_B, CUI_MOD_PRIMARY);
+    CHECK(!c.r.changed && strcmp(c.html, src) == 0 && c.r.has_unsupported);
+    type(ui, build_rt_test, &c, "x");
+    CHECK(c.r.changed && strcmp(c.html, "<p><strong>x</strong>a</p>\n<p>b</p>") == 0);
+
+    /* color names are the ones of CSS; a carriage return or form feed is white space, as it reads back */
+    snprintf(c.html, sizeof c.html, "<p><span style=\"color: green\">a</span>&#13;</p>");
+    run(ui, build_rt_test, &c, 2);
+    CHECK(!c.r.has_unsupported && c.r.char_count == 2);
+    key(ui, build_rt_test, &c, CUI_KEY_HOME, CUI_MOD_PRIMARY);
+    type(ui, build_rt_test, &c, "x");
+    CHECK(strcmp(c.html, "<p><span style=\"color: #008000\">xa</span>&nbsp;</p>") == 0);
+
+    /* Tab types in a code block, and moves on after Esc */
+    snprintf(c.html, sizeof c.html, "<pre><code>a</code></pre>");
+    run(ui, build_rt_test, &c, 2);
+    key(ui, build_rt_test, &c, CUI_KEY_END, CUI_MOD_PRIMARY);
+    key(ui, build_rt_test, &c, CUI_KEY_TAB, 0);
+    CHECK(strcmp(c.html, "<pre><code>a    </code></pre>") == 0);
+    cui_rect er = rect_of(ui, cui_make_id(ui, "rt"));
+    key(ui, build_rt_test, &c, CUI_KEY_TAB, CUI_MOD_SHIFT);
+    CHECK(c.r.focused && strcmp(c.html, "<pre><code>a    </code></pre>") == 0);
+    key(ui, build_rt_test, &c, CUI_KEY_ESCAPE, 0);
+    key(ui, build_rt_test, &c, CUI_KEY_TAB, 0);
+    type(ui, build_rt_test, &c, "z");
+    CHECK(strcmp(c.html, "<pre><code>a    </code></pre>") == 0);
+    click_at(ui, build_rt_test, &c, er.x + 80, er.y + 100);
+    CHECK(c.r.focused);
+
+    /* a paste that cannot fit is refused whole; one that fits makes one block per line */
+    char big[512];
+    memset(big, '\n', sizeof big - 1);
+    big[sizeof big - 1] = 0;
+    c.cap = 2048;
+    snprintf(c.html, sizeof c.html, "<p>ab</p><p>c</p>");
+    run(ui, build_rt_test, &c, 2);
+    cui_set_clipboard_text(ui, big);
+    key(ui, build_rt_test, &c, CUI_KEY_V, CUI_MOD_PRIMARY);
+    CHECK(c.r.refused && !c.r.changed && strcmp(c.html, "<p>ab</p><p>c</p>") == 0);
+    key(ui, build_rt_test, &c, CUI_KEY_HOME, CUI_MOD_PRIMARY);
+    key(ui, build_rt_test, &c, CUI_KEY_RIGHT, 0);
+    cui_set_clipboard_text(ui, "1\r\n2\n3");
+    key(ui, build_rt_test, &c, CUI_KEY_V, CUI_MOD_PRIMARY);
+    CHECK(strcmp(c.html, "<p>a1</p>\n<p>2</p>\n<p>3b</p>\n<p>c</p>") == 0);
+    cui_destroy(ui);
+
+    /* a font role that changes while the editor is shown is laid out again, as a new editor would */
+    double x[2];
+    for (int late = 0; late < 2; late++) {
+        ui = new_ctx();
+        memset(&c, 0, sizeof c);
+        c.no_toolbar = true;
+        snprintf(c.html, sizeof c.html, "<p style=\"text-align: right\">Some <strong>words</strong> to measure</p>");
+        if (!late) cui_font_set_role(ui, CUI_FONT_BODY, CUI_FONT_MONO);
+        run(ui, build_rt_test, &c, 3);
+        if (late) cui_font_set_role(ui, CUI_FONT_BODY, CUI_FONT_MONO);
+        run(ui, build_rt_test, &c, 2);
+        x[late] = drawn_x(ui);
+        cui_destroy(ui);
+    }
+    CHECK_NEAR(x[0], x[1], 0.5);
+}
+
 /** Share one software renderer across the test contexts and return a failing
  * exit status to CTest if any check in the suite fails. */
 int main(void) {
@@ -21356,6 +21469,7 @@ int main(void) {
     test_code_editor();
     test_code_editor_indented_text();
     test_rich_editor();
+    test_rich_editor_keeps();
     test_diff();
     test_dials();
     test_dial_scroll_axis();

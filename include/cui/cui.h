@@ -2068,8 +2068,9 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * HTML (<p>, <h1>..<h6>, <strong>, <em>, <u>, <s>, <code>, <pre>, <blockquote>,
  * <ul>/<ol>/<li>, <a>, <br>, <hr>, text-align and color) back into the buffer,
  * and external changes to the buffer are parsed automatically. Constructs
- * outside that subset (such as <img>, <table>, nested lists, comments, extra
- * attributes like id/class/start, or &nbsp; between words) are not preserved
+ * outside that subset (such as <img>, <table>, nested lists, more than one
+ * paragraph in a list item or quote, comments, extra attributes like
+ * id/class/start, or &nbsp; between words) are not preserved
  * on edit and are flagged before any edit via `r.has_unsupported`.
  *
  *     static char html[64 * 1024] = "<h1>Hello</h1><p>Edit <strong>me</strong>.</p>";
@@ -2080,8 +2081,9 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * strikethrough, inline code, text color, link popover, lists, alignment,
  * horizontal rule, undo/redo) and an optional HTML source view toggle.
  * Shortcuts when focused: Ctrl+B/I/U, Ctrl+Shift+X (strike), Ctrl+E (code),
- * Ctrl+K (link), Ctrl+Z/Y, Ctrl+A/C/X/V, Shift+Enter (<br>). Ctrl+Click (or
- * Click when read_only) on a link reports its URL in `clicked_link`. */
+ * Ctrl+K (link), Ctrl+Z/Y, Ctrl+A/C/X/V, Shift+Enter (<br>). In a code block
+ * Tab types spaces; Esc gives it back to the focus. Ctrl+Click (or Click when
+ * read_only) on a link reports its URL in `clicked_link`. */
 typedef struct cui_rich_editor_opts {
     int _;
     cui_size width;            /* default fill */
