@@ -118,7 +118,6 @@ typedef struct cui__sw_pool {
 #endif
     cui__sw_job base_job;
     const cui__sw_strip *strips;
-    int strip_h;
     int total_strips;
     cui__sw_pool_arg args[32];
     int workers;   /* threads running, 1..workers */
@@ -898,9 +897,8 @@ static void cui__sw_run(cui__sw_job *job) {
 }
 
 #if CUI__SW_POOL
-static void cui__sw_run_strips(cui__sw_pool *pool, const cui__sw_job *base, const cui__sw_strip *strips, int strip_h, int total_strips) {
+static void cui__sw_run_strips(cui__sw_pool *pool, const cui__sw_job *base, const cui__sw_strip *strips, int total_strips) {
     cui__sw_job job = *base;
-    int base_y0 = base->y0, base_y1 = base->y1;
     for (;;) {
 #if defined(_WIN32)
         int idx = (int)(InterlockedIncrement(&pool->next_strip) - 1);
@@ -908,15 +906,8 @@ static void cui__sw_run_strips(cui__sw_pool *pool, const cui__sw_job *base, cons
         int idx = __sync_fetch_and_add(&pool->next_strip, 1);
 #endif
         if (idx >= total_strips) break;
-        if (strips) {
-            cui__sw_strip s = strips[idx];
-            job.x0 = s.x0; job.y0 = s.y0; job.x1 = s.x1; job.y1 = s.y1;
-            if (job.x0 < job.x1 && job.y0 < job.y1) cui__sw_run(&job);
-            continue;
-        }
-        job.y0 = base_y0 + idx * strip_h;
-        job.y1 = CUI_MIN(base_y1, job.y0 + strip_h);
-        if (job.y0 < job.y1) cui__sw_run(&job);
+        job.x0 = strips[idx].x0; job.y0 = strips[idx].y0; job.x1 = strips[idx].x1; job.y1 = strips[idx].y1;
+        cui__sw_run(&job);
     }
 }
 
@@ -927,9 +918,8 @@ static void cui__sw_pool_worker(cui__sw_pool *pool, int slot) {
         if (InterlockedCompareExchange(&pool->shutdown, 0, 0) != 0) break;
         cui__sw_job base = pool->base_job;
         const cui__sw_strip *strips = pool->strips;
-        int strip_h = pool->strip_h;
         int total_strips = pool->total_strips;
-        cui__sw_run_strips(pool, &base, strips, strip_h, total_strips);
+        cui__sw_run_strips(pool, &base, strips, total_strips);
         if (InterlockedDecrement(&pool->remaining) == 0) SetEvent(pool->done_ev);
     }
 #else
@@ -942,10 +932,9 @@ static void cui__sw_pool_worker(cui__sw_pool *pool, int slot) {
         seen = pool->slot_gen[slot];
         cui__sw_job base = pool->base_job;
         const cui__sw_strip *strips = pool->strips;
-        int strip_h = pool->strip_h;
         int total_strips = pool->total_strips;
         pthread_mutex_unlock(&pool->lock);
-        cui__sw_run_strips(pool, &base, strips, strip_h, total_strips);
+        cui__sw_run_strips(pool, &base, strips, total_strips);
         pthread_mutex_lock(&pool->lock);
         if (--pool->remaining == 0) pthread_cond_signal(&pool->done_cv);
         pthread_mutex_unlock(&pool->lock);
@@ -1044,18 +1033,16 @@ static void cui__sw_pool_paint_strips(cui__sw_pool *pool, const cui__sw_job *bas
 #if defined(_WIN32)
     pool->base_job = *base_job;
     pool->strips = strips;
-    pool->strip_h = 0;
     pool->total_strips = total_strips;
     pool->next_strip = 0;
     InterlockedExchange(&pool->remaining, nworkers);
     for (int i = 1; i <= nworkers; i++) SetEvent(pool->work_ev[i]);
-    cui__sw_run_strips(pool, base_job, strips, 0, total_strips);
+    cui__sw_run_strips(pool, base_job, strips, total_strips);
     WaitForSingleObject(pool->done_ev, INFINITE);
 #else
     pthread_mutex_lock(&pool->lock);
     pool->base_job = *base_job;
     pool->strips = strips;
-    pool->strip_h = 0;
     pool->total_strips = total_strips;
     pool->next_strip = 0;
     for (int i = 1; i <= nworkers; i++) {
@@ -1064,7 +1051,7 @@ static void cui__sw_pool_paint_strips(cui__sw_pool *pool, const cui__sw_job *bas
     }
     pool->remaining = nworkers;
     pthread_mutex_unlock(&pool->lock);
-    cui__sw_run_strips(pool, base_job, strips, 0, total_strips);
+    cui__sw_run_strips(pool, base_job, strips, total_strips);
     pthread_mutex_lock(&pool->lock);
     while (pool->remaining > 0) pthread_cond_wait(&pool->done_cv, &pool->lock);
     pthread_mutex_unlock(&pool->lock);
@@ -1082,9 +1069,6 @@ static void cui__sw_pool_paint_strips(cui__sw_pool *pool, const cui__sw_job *bas
     }
 }
 #endif
-
-static CUI__HOT_INLINE int cui__floor_f(float x) { int i = (int)x; return (float)i > x ? i - 1 : i; }
-static CUI__HOT_INLINE int cui__ceil_f(float x) { int i = (int)x; return (float)i < x ? i + 1 : i; }
 
 static bool cui__sw_push_strip(cui_sw_renderer *r, int *count, int x0, int y0, int x1, int y1) {
     if (*count >= r->strips_cap) {
@@ -1157,10 +1141,10 @@ static void cui__sw_paint_rects(cui_sw_renderer *r, const cui_draw_data *dd, voi
     bool items_oom = false;
     for (int ci = 0; ci < dd->command_count; ci++) {
         const cui_draw_cmd *cmd = &dd->commands[ci];
-        int cx0 = CUI_MAX(ux0, cui__floor_f(cmd->clip.x));
-        int cy0 = CUI_MAX(uy0, cui__floor_f(cmd->clip.y));
-        int cx1 = CUI_MIN(ux1, cui__ceil_f(cmd->clip.x + cmd->clip.w));
-        int cy1 = CUI_MIN(uy1, cui__ceil_f(cmd->clip.y + cmd->clip.h));
+        int cx0 = CUI_MAX(ux0, (int)floorf(cmd->clip.x));
+        int cy0 = CUI_MAX(uy0, (int)floorf(cmd->clip.y));
+        int cx1 = CUI_MIN(ux1, (int)ceilf(cmd->clip.x + cmd->clip.w));
+        int cy1 = CUI_MIN(uy1, (int)ceilf(cmd->clip.y + cmd->clip.h));
         if (cx0 >= cx1 || cy0 >= cy1) continue;
         float fcx0 = (float)cx0, fcy0 = (float)cy0, fcx1 = (float)cx1, fcy1 = (float)cy1;
         cui_texture tid = cmd->texture ? cmd->texture : dd->font_atlas;
@@ -1205,8 +1189,8 @@ static void cui__sw_paint_rects(cui_sw_renderer *r, const cui_draw_data *dd, voi
                 if (is_quad) k += 3;
                 continue;
             }
-            int px0 = cui__floor_f(fx0), py0 = cui__floor_f(fy0);
-            int px1 = cui__ceil_f(fx1),  py1 = cui__ceil_f(fy1);
+            int px0 = (int)floorf(fx0), py0 = (int)floorf(fy0);
+            int px1 = (int)ceilf(fx1),  py1 = (int)ceilf(fy1);
             if (px1 <= cx0 || px0 >= cx1 || py1 <= cy0 || py0 >= cy1) {
                 if (is_quad) k += 3;
                 continue;
