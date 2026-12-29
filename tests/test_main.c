@@ -19189,8 +19189,8 @@ static void test_dock_atlas(void) {
     run(ui, build_dock_atlas, &dock_id, 2);
     int w_dock = at_w, creates_before = at_creates;
     cui_rect dr = rect_of(ui, dock_id);
-    for (int f = 0; f < 60; f++) {
-        float t = (float)f / 59.0f;
+    for (int f = 0; f < 240; f++) {
+        float t = (float)(f % 60) / 59.0f;
         float mx = dr.x + 12.0f + (dr.w - 24.0f) * t;
         cui_input_mouse_move(ui, mx, dr.y + dr.h * 0.5f);
         run(ui, build_dock_atlas, &dock_id, 1);
