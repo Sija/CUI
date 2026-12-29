@@ -1595,6 +1595,20 @@ static void test_textarea_ime_caret(void) {
     CHECK(g_ime_caret.y > third.y);   /* the area scrolls to keep it in view */
     CHECK(g_ime_caret.y + g_ime_caret.h <= area.y + area.h);
     CHECK(g_ime_caret.x < first.x + 12);
+
+    /* a new last line is one line down, and typing on it leaves the caret there */
+    strcpy(a.buf, "one");
+    run(ui, build_area, &a, 2);
+    key(ui, build_area, &a, CUI_KEY_END, 0);
+    first = g_ime_caret;
+    for (int i = 1; i <= 2; i++) {
+        key(ui, build_area, &a, CUI_KEY_ENTER, 0);
+        CHECK_NEAR(g_ime_caret.y - first.y, (float)i * first.h, 0.01);
+    }
+    cui_input_text(ui, "t");
+    run(ui, build_area, &a, 2);
+    CHECK(strcmp(a.buf, "one\n\nt") == 0);
+    CHECK_NEAR(g_ime_caret.y - first.y, 2 * first.h, 0.01);
     cui_destroy(ui);
 }
 
