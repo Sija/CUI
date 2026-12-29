@@ -836,6 +836,8 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             w->width = LOWORD(lp);
             w->height = HIWORD(lp);
             if (wp == SIZE_MINIMIZED && app->title_bar) cui_input_mouse_leave(ui);   /* minimized under the pointer, from the app's minimize button */
+            /* back from the taskbar, Windows may have dropped the picture and ask for only a part of it in WM_PAINT */
+            if (wp != SIZE_MINIMIZED) app->force_present = true;
             cui_request_redraw(ui);
             if (!app->in_frame && w->in_size_move && w->width > 0 && w->height > 0) cui__app_live_frame(app);
         }
@@ -849,7 +851,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     }
     case WM_EXITSIZEMOVE: if (w) w->in_size_move = false; return 0;
     case WM_SHOWWINDOW:
-        if (wp) {
+        if (wp) {   /* what was drawn while the window was hidden went nowhere */
             app->force_present = true;
             cui_request_redraw(ui);
         }
@@ -858,6 +860,8 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         PAINTSTRUCT ps;
         HDC paint_dc = BeginPaint(hwnd, &ps);
         bool replayed = false;
+        /* the software renderer's surface still has the last frame: copy the lost part from it. A frame
+         * with nothing new in it would present nothing, so every other window presents a whole one. */
         if (paint_dc && w && !app->sw_pixels && app->presented_once && !app->discard_frame &&
             cui__win32_sw_surface_holds(app, w->width, w->height)) {
             int x0 = ps.rcPaint.left < 0 ? 0 : ps.rcPaint.left;
@@ -871,13 +875,9 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
         }
         EndPaint(hwnd, &ps);
-        if (!replayed) {
-            app->force_present = true;
-            if (!app->in_frame && w && w->in_size_move) cui__app_live_frame(app);
-            cui_request_redraw(ui);
-        } else if (!app->in_frame && w && w->in_size_move) {
-            cui__app_live_frame(app);
-        }
+        if (!replayed) app->force_present = true;
+        if (!app->in_frame && w && w->in_size_move) cui__app_live_frame(app);
+        if (!replayed) cui_request_redraw(ui);
         return 0;
     }
     case WM_ERASEBKGND:

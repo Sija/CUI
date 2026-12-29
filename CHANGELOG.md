@@ -81,7 +81,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Text and icons no longer flash when the glyph atlas grows. What was drawn before that in the same frame showed parts of other glyphs, which a dock on a high-resolution display did as the pointer moved over it ([#351](https://github.com/yappologistic/CUI/pull/351), [#350](https://github.com/yappologistic/CUI/issues/350)).
 - Gallery: "Password" and "New password" on the *Inputs* page each keep their own text, and the notification, profile and filter settings on the *Overlays* page no longer change one another ([#367](https://github.com/yappologistic/CUI/issues/367)).
 - Dock: its icons grow smoothly under the pointer without a new drawing for every size, which filled the glyph atlas: at display scale 2 it could reach 4096 pixels a side, 16 MB ([#362](https://github.com/yappologistic/CUI/pull/362)).
-- Win32, software renderer: replay the retained DIB frame directly inside `WM_PAINT` and force a full present on `WM_SHOWWINDOW` so exposed or restored windows do not flash blank.
+- Windows, software renderer: a window that comes back from the taskbar, is shown again or was covered shows its whole content at once. Parts of it could stay black until the pointer passed over them ([#358](https://github.com/yappologistic/CUI/pull/358), [#364](https://github.com/yappologistic/CUI/issues/364)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
