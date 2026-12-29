@@ -19699,7 +19699,7 @@ static void test_sw_scroll_blit(void) {
         CHECK(A && B);
         for (int kind = 0; kind <= 7; kind++) {
             inc_a = cui_sw_create(); inc_b = cui_sw_create();
-            cui_sw_set_threads(inc_a, 1);
+            cui_sw_set_threads(inc_a, si ? 3 : 1);
             cui_sw_set_threads(inc_b, 1);
             cui_sw_set_incremental(inc_a, true);
             cui_renderer_iface r = { NULL, inc_create, inc_update, inc_destroy };
