@@ -21275,6 +21275,21 @@ static void test_rich_editor(void) {
     CHECK(strstr(c.html, "note") == NULL);
     CHECK(strstr(c.html, "<pre><code>if (a &lt; b &amp;&amp; c&lt;1) return;!</code></pre>") != NULL);
 
+#if defined(__APPLE__)
+    /* Command with the arrows: Left and Right go to the ends of the line, Up and Down to those of the document */
+    snprintf(c.html, sizeof c.html, "<p>one two</p>\n<p>three four</p>");
+    run(ui, build_rt_test, &c, 2);
+    key(ui, build_rt_test, &c, CUI_KEY_UP, CUI_MOD_SUPER);
+    type(ui, build_rt_test, &c, "1");
+    key(ui, build_rt_test, &c, CUI_KEY_RIGHT, CUI_MOD_SUPER);
+    type(ui, build_rt_test, &c, "2");
+    key(ui, build_rt_test, &c, CUI_KEY_DOWN, CUI_MOD_SUPER);
+    type(ui, build_rt_test, &c, "4");
+    key(ui, build_rt_test, &c, CUI_KEY_LEFT, CUI_MOD_SUPER);
+    type(ui, build_rt_test, &c, "3");
+    CHECK(strcmp(c.html, "<p>1one two2</p>\n<p>3three four4</p>") == 0);
+#endif
+
     /* toggling HTML -> Visual clears stale active_mark.link after doc.links rebuild */
     cui_destroy(ui);
     ui = new_ctx();

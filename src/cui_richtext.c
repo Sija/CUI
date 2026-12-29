@@ -3474,10 +3474,10 @@ static void rt_handle_keys(rt_frame *F) {
         rt_move_pos(F, to, shift);
     }
 
-    if (cui_key_pressed(ui, CUI_KEY_HOME) || (line_mod && cui_key_pressed(ui, CUI_KEY_LEFT)))
-        rt_move_line_edge(F, prim && !line_mod, false, shift);
-    if (cui_key_pressed(ui, CUI_KEY_END) || (line_mod && cui_key_pressed(ui, CUI_KEY_RIGHT)))
-        rt_move_line_edge(F, prim && !line_mod, true, shift);
+    if (cui_key_pressed(ui, CUI_KEY_HOME)) rt_move_line_edge(F, prim, false, shift);
+    if (cui_key_pressed(ui, CUI_KEY_END)) rt_move_line_edge(F, prim, true, shift);
+    if (line_mod && cui_key_pressed(ui, CUI_KEY_LEFT)) rt_move_line_edge(F, false, false, shift);
+    if (line_mod && cui_key_pressed(ui, CUI_KEY_RIGHT)) rt_move_line_edge(F, false, true, shift);
 
     /* Clipboard: Copy / Cut (exclude Shift so Ctrl+Shift+X dispatches to Strikethrough) */
     if (prim && !shift && (cui_key_pressed(ui, CUI_KEY_C) || (cui_key_pressed(ui, CUI_KEY_X) && !F->ro))) {
