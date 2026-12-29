@@ -486,7 +486,8 @@ int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int le
     cui__text_wrap(ui, f, size, buf, len, width, lines, n);
     /* text wrap trims trailing spaces; keep lines contiguous for caret math */
     for (int k = 0; k < n - 1; k++) if (lines[k].end < lines[k + 1].start && buf[lines[k].end] != '\n') lines[k].end = lines[k + 1].start;
-    if (len > 0 && buf[len - 1] == '\n') {
+    /* the empty line after a final newline, unless text wrap has it already */
+    if (len > 0 && buf[len - 1] == '\n' && lines[n - 1].start < len) {
         lines[n].start = lines[n].end = len; lines[n].width = 0;
         n++;
     }
