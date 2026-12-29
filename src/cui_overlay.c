@@ -518,12 +518,22 @@ static void cui__tooltip_set_text(cui__tooltip_state *tt, const char *text) {
     tt->text[len] = 0;
 }
 
-/** Hover starts cold until a tooltip has actually appeared. */
+/** Whether an open menu or popover hangs from the control. */
+static bool cui__opens_popup(cui_ctx *ui, cui_id control) {
+    for (int i = 0; i < ui->popup_count; i++) {
+        const cui_popup *p = &ui->popups[i];
+        /* one that is no longer drawn can still say it is open */
+        if (p->open && p->last_frame + 1 >= ui->frame && (p->anchor == control || p->trigger == control)) return true;
+    }
+    return false;
+}
+
+/** Hover starts cold until a tooltip has actually appeared. A control is quiet while its menu is open. */
 void cui_tooltip(cui_ctx *ui, const char *text) {
     cui_id anchor = ui->last_id;
     if (!anchor || !text) return;
     cui__tooltip_state *tt = cui__tooltip_get(ui);
-    bool hovered = ui->hot == anchor && ui->active == 0 && !ui->mdown[0];
+    bool hovered = ui->hot == anchor && ui->active == 0 && !ui->mdown[0] && !cui__opens_popup(ui, anchor);
     if (hovered) {
         if (ui->tooltip_id != anchor) {
             ui->tooltip_id = anchor;
