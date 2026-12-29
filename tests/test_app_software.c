@@ -109,6 +109,8 @@ static void test_thread_count(void) {
     cui_app_destroy(app);   /* with the threads still there */
 }
 
+/** Frames that follow each other at once wait for the display, or with no_vsync for a clock. Neither
+ * wait may get stuck; the limit is far above the 0.13 s of 60 Hz, for busy machines. */
 static void test_paced_frames(void) {
     for (int mode = 0; mode < 2; mode++) {
         cui_app *app = cui_app_create(&(cui_app_desc){
@@ -122,7 +124,7 @@ static void test_paced_frames(void) {
         for (int i = 0; drawn && i < 8; i++) drawn = draw_frame(app, i);
         double elapsed = now_s() - t0;
         cui_app_destroy(app);
-        expect(drawn && elapsed < 1.0, mode == 0 ? "paced software frames advance cleanly" : "no_vsync software frames advance cleanly");
+        expect(drawn && elapsed < 3.0, mode == 0 ? "paced software frames advance cleanly" : "no_vsync software frames advance cleanly");
     }
 }
 

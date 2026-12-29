@@ -104,7 +104,7 @@ typedef struct {
         cui_window_placement saved;
     } full;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
-    int64_t last_vsync_qpc;
+    int64_t last_vsync_qpc;   /* the vertical blank the last software frame was drawn for, in QueryPerformanceCounter ticks */
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
 } cui__win32;
 
@@ -1568,6 +1568,9 @@ void cui__plat_wait(cui_app *app, double timeout) {
     }
 }
 
+/* Waits for the next vertical blank by the DWM's own account of them: the clock would drift
+ * against the display. False when it has none that fits this window. The DWM tells the timing
+ * of one monitor, the primary; on another with a different rate the clock is the better guess. */
 static bool cui__win32_sw_vsync_wait(cui_app *app) {
     cui__win32 *w = cui__w(app);
     if (!w || w->in_size_move) return false;
@@ -1670,19 +1673,16 @@ bool cui__plat_present_part(cui_app *app, const void *bgra, int width, int heigh
 
 double cui__plat_refresh_hz(cui_app *app) {
     cui__win32 *w = cui__w(app);
-    if (w && w->hwnd) {
-        HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFOEXW mi;
-        memset(&mi, 0, sizeof mi);
-        mi.cbSize = sizeof mi;
-        if (mon && GetMonitorInfoW(mon, (MONITORINFO *)&mi)) {
-            DEVMODEW dm;
-            memset(&dm, 0, sizeof dm);
-            dm.dmSize = sizeof dm;
-            if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
-                return (double)dm.dmDisplayFrequency;
-        }
-    }
+    /* of the monitor the window is on: the device context may answer for the primary one */
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    DEVMODEW dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    if (GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+        return (double)dm.dmDisplayFrequency;
     return GetDeviceCaps(w->hdc, VREFRESH);   /* 0 or 1 means the hardware default: unknown */
 }
 
