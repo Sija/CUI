@@ -17678,6 +17678,23 @@ static void test_html_xml_colors(void) {
         cui_destroy(eu);
     }
 
+    /* a comment's second line that begins with a space is drawn in the diff viewer, in C as well */
+    {
+        static const char *const cs[2] = { "/* a\n   */", "/* a\n   second */" };
+        int nv[2];
+        for (int k = 0; k < 2; k++) {
+            cui_ctx *cu = new_ctx();
+            for (int f = 0; f < 2; f++) {
+                cui_begin_frame(cu, 0.016f);
+                cui_diff_view(cu, "dc", cs[k], cs[k], .language = "c", .no_fold = true, .height = 180);
+                cui_end_frame(cu);
+            }
+            nv[k] = cui_get_draw_data(cu)->vertex_count;
+            cui_destroy(cu);
+        }
+        CHECK(nv[1] > nv[0] + 4 * 6);
+    }
+
     /* diff viewer preserves multi-line tag state and draws space-prefixed attribute continuations */
     {
         cui_ctx *du = new_ctx();

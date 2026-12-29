@@ -315,55 +315,15 @@ int cui__tokenize_lang(const char *lang, const char *s, int n, int *state, cui__
 
 int cui__lex_state_line(const cui__lang *L, const char *s, int n, int st) {
     if (!L || L->plain) return 0;
-    int i = 0;
     if (L->markup) {
         if (st == 0 && !memchr(s, '<', (size_t)n)) return 0;
-        while (i < n) {
-            if (st == 1) {
-                while (i < n && !(s[i] == '-' && i + 2 < n && s[i + 1] == '-' && s[i + 2] == '>')) i++;
-                if (i < n) { i += 3; st = 0; }
-                continue;
-            }
-            if (st == 5) {
-                while (i < n && !(s[i] == ']' && i + 2 < n && s[i + 1] == ']' && s[i + 2] == '>')) i++;
-                if (i < n) { i += 3; st = 0; }
-                continue;
-            }
-            if (st == 3 || st == 4) {
-                char q = st == 3 ? '"' : '\'';
-                while (i < n && s[i] != q) i++;
-                if (i < n) { i++; st = 2; }
-                continue;
-            }
-            if (st == 2) {
-                if (s[i] == '>') { i++; st = 0; }
-                else if (s[i] == '"') { i++; st = 3; }
-                else if (s[i] == '\'') { i++; st = 4; }
-                else i++;
-                continue;
-            }
-            if (s[i] == '<') {
-                if (i + 3 < n && s[i + 1] == '!' && s[i + 2] == '-' && s[i + 3] == '-') {
-                    i += 4; st = 1;
-                    continue;
-                }
-                if (i + 8 < n && strncmp(s + i, "<![CDATA[", 9) == 0) {
-                    i += 9; st = 5;
-                    continue;
-                }
-                if (!cui__markup_tag_open(s, n, i)) { i++; continue; }
-                i++;
-                if (i < n && (s[i] == '/' || s[i] == '!' || s[i] == '?')) i++;
-                st = 2;
-                continue;
-            }
-            i++;
-        }
+        cui__tokenize_ex(L, false, s, n, &st, NULL, 0);
         return st;
     }
     if (!L->block_comments) return 0;
     if (st == 0 && !memchr(s, '/', (size_t)n)) return 0;
     size_t lc = L->line_comment ? strlen(L->line_comment) : 0;
+    int i = 0;
     while (i < n) {
         if (st == 1) {
             while (i < n && !(s[i] == '*' && i + 1 < n && s[i + 1] == '/')) i++;
