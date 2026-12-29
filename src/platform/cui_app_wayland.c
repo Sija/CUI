@@ -166,9 +166,10 @@ typedef struct cui__wl {
     float px, py;                   /* on the surface it is over, points */
     uint32_t enter_serial, input_serial;
     float scroll[2], scroll120[2];  /* this frame of pointer events: horizontal, vertical */
-    bool scroll_any, scroll_has120[2];
-    uint32_t scroll_source;
-    bool scroll_has_source, scroll_had_fingers, scroll_stopped;
+    bool scroll_has120[2];
+    uint32_t scroll_source;         /* of this frame: a wheel (0) unless the compositor says otherwise */
+    bool scroll_stopped;            /* axis_stop came in this frame */
+    bool scroll_fingers;            /* fingers scroll on a touchpad, and have not lifted */
     struct wl_cursor_theme *cursor_theme;
     int cursor_theme_scale;
     struct wl_surface *cursor_surface;
@@ -562,6 +563,13 @@ static void cui__wl_pointer_enter(void *data, struct wl_pointer *p, uint32_t ser
     }
 }
 
+/** Forget what the current frame of pointer events said about scrolling. */
+static void cui__wl_scroll_reset(cui__wl *w) {
+    w->scroll[0] = w->scroll[1] = w->scroll120[0] = w->scroll120[1] = 0;
+    w->scroll_has120[0] = w->scroll_has120[1] = w->scroll_stopped = false;
+    w->scroll_source = WL_POINTER_AXIS_SOURCE_WHEEL;
+}
+
 static void cui__wl_pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface) {
     cui__wl *w = data;
     w->events++;
@@ -571,15 +579,15 @@ static void cui__wl_pointer_leave(void *data, struct wl_pointer *p, uint32_t ser
          * menu): the release goes to it, so the buttons are let go here, after the leave, as
          * nobody chose this place to drop or click anything */
         cui_input_mouse_leave(w->app->ui);
+        if (w->scroll_fingers) cui_input_scroll_phase(w->app->ui, CUI_SCROLL_CANCELLED);   /* axis_stop goes to another window */
         static const cui_mouse_button buttons[] = { CUI_MOUSE_LEFT, CUI_MOUSE_RIGHT, CUI_MOUSE_MIDDLE };
         for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; i++)
             if (cui_mouse_down(w->app->ui, buttons[i])) cui_input_mouse_button(w->app->ui, buttons[i], false);
     }
     w->over = CUI__WL_OVER_NOTHING;
     w->bar_pressed = 0;
-    w->scroll[0] = w->scroll[1] = w->scroll120[0] = w->scroll120[1] = 0;
-    w->scroll_has120[0] = w->scroll_has120[1] = w->scroll_any = false;
-    w->scroll_has_source = w->scroll_had_fingers = w->scroll_stopped = false;
+    w->scroll_fingers = false;
+    cui__wl_scroll_reset(w);
 }
 
 static void cui__wl_pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
@@ -605,41 +613,27 @@ static void cui__wl_pointer_button(void *data, struct wl_pointer *p, uint32_t se
     else if (button == 0x112) cui_input_mouse_button(w->app->ui, CUI_MOUSE_MIDDLE, down); /* BTN_MIDDLE */
 }
 
-/* A wheel notch is 10 units on the axis, or 120 where the compositor counts in 120ths; a
- * touchpad sends surface units with FINGER or CONTINUOUS source. CUI counts lines, up and left positive. */
+/* A wheel notch is 10 units on the axis, or 120 where the compositor counts in 120ths. Fingers on a
+ * touchpad, and what scrolls continuously without them (a trackpoint), move by points, 44 to a line as
+ * in the other backends. CUI counts lines, up and left positive. Only fingers are sure to end with an
+ * axis_stop, so only they get a phase that waits for one. */
 static void cui__wl_scroll_flush(cui__wl *w) {
-    if (!w->scroll_any && !w->scroll_stopped) {
-        w->scroll_has_source = false;
-        return;
-    }
-    bool finger = false;
-#ifdef WL_POINTER_AXIS_SOURCE_FINGER
-    if (w->scroll_has_source && !w->scroll_has120[0] && !w->scroll_has120[1]) {
-        finger = w->scroll_source == WL_POINTER_AXIS_SOURCE_FINGER ||
-                 w->scroll_source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
-    }
-#endif
-    float dx = w->scroll_has120[0] ? w->scroll120[0] / 120.0f
-             : finger ? w->scroll[0] / 44.0f : w->scroll[0] / 10.0f;
-    float dy = w->scroll_has120[1] ? w->scroll120[1] / 120.0f
-             : finger ? w->scroll[1] / 44.0f : w->scroll[1] / 10.0f;
+    bool fingers = w->scroll_source == WL_POINTER_AXIS_SOURCE_FINGER;
+    float line = fingers || w->scroll_source == WL_POINTER_AXIS_SOURCE_CONTINUOUS ? 44.0f : 10.0f;
+    float dx = w->scroll_has120[0] ? w->scroll120[0] / 120.0f : w->scroll[0] / line;
+    float dy = w->scroll_has120[1] ? w->scroll120[1] / 120.0f : w->scroll[1] / line;
     if (w->over == CUI__WL_OVER_CONTENT) {
-        if (w->scroll_any && (dx != 0 || dy != 0)) {
-            cui_input_scroll_phase(w->app->ui, finger ? CUI_SCROLL_FINGERS : CUI_SCROLL_WHEEL);
+        if (dx != 0 || dy != 0) {
+            cui_input_scroll_phase(w->app->ui, fingers ? CUI_SCROLL_FINGERS : CUI_SCROLL_WHEEL);
             cui_input_scroll(w->app->ui, -dx, -dy);
-            w->scroll_had_fingers = finger;
+            w->scroll_fingers = fingers;
         }
-        if (w->scroll_stopped) {
-            if (w->scroll_had_fingers || finger)
-                cui_input_scroll_phase(w->app->ui, CUI_SCROLL_MOMENTUM);
-            w->scroll_had_fingers = false;
+        if (w->scroll_stopped && w->scroll_fingers) {
+            cui_input_scroll_phase(w->app->ui, CUI_SCROLL_MOMENTUM);
+            w->scroll_fingers = false;
         }
-    } else if (w->scroll_stopped) {
-        w->scroll_had_fingers = false;
     }
-    w->scroll[0] = w->scroll[1] = w->scroll120[0] = w->scroll120[1] = 0;
-    w->scroll_has120[0] = w->scroll_has120[1] = w->scroll_any = false;
-    w->scroll_has_source = w->scroll_stopped = false;
+    cui__wl_scroll_reset(w);
 }
 
 static void cui__wl_pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
@@ -648,7 +642,6 @@ static void cui__wl_pointer_axis(void *data, struct wl_pointer *p, uint32_t time
     (void)p; (void)time;
     if (axis > 1) return;
     w->scroll[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? 0 : 1] += (float)wl_fixed_to_double(value);
-    w->scroll_any = true;
     if (w->seat_version < 5) cui__wl_scroll_flush(w);   /* no frame event to wait for */
 }
 
@@ -658,7 +651,6 @@ static void cui__wl_pointer_axis_source(void *data, struct wl_pointer *p, uint32
     w->events++;
     (void)p;
     w->scroll_source = source;
-    w->scroll_has_source = true;
 }
 static void cui__wl_pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {
     cui__wl *w = data;
@@ -675,7 +667,7 @@ static void cui__wl_pointer_axis_value120(void *data, struct wl_pointer *p, uint
     if (axis > 1) return;
     int i = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? 0 : 1;
     w->scroll120[i] += (float)value;
-    w->scroll_has120[i] = w->scroll_any = true;
+    w->scroll_has120[i] = true;
 }
 #endif
 

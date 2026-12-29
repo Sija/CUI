@@ -97,6 +97,14 @@ if(CUI_WITH_APP)
         set_tests_properties(cui_test_title_bar_cocoa PROPERTIES ENVIRONMENT "CUI_RENDERER=software")
     endif()
 
+    if(CUI_BACKEND STREQUAL "wayland")
+        # includes the backend's source, to call its listeners without a compositor
+        add_executable(cui_test_wayland_scroll test_wayland_scroll.c)
+        target_link_libraries(cui_test_wayland_scroll PRIVATE cui::cui)
+        target_include_directories(cui_test_wayland_scroll PRIVATE ../src ${CUI_WL_GEN} ${CUI_WL_INCLUDE_DIRS})
+        add_test(NAME cui_test_wayland_scroll COMMAND cui_test_wayland_scroll)
+    endif()
+
     if(CUI_BACKEND STREQUAL "win32")
         add_test(NAME cui_test_window_state_custom_title_bar COMMAND cui_test_window_state --custom-title-bar)
 

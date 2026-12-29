@@ -434,7 +434,6 @@ static void cui__sdl3_event(cui_app *app, SDL_Event *e) {
     }
     case SDL_EVENT_MOUSE_WHEEL:
         cui_input_mouse_move(ui, e->wheel.mouse_x / k, e->wheel.mouse_y / k);
-        cui_input_scroll_phase(ui, CUI_SCROLL_WHEEL);
         cui_input_scroll(ui, -e->wheel.x, e->wheel.y);
         break;
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
