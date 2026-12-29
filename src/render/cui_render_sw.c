@@ -8,8 +8,8 @@
 #include "../cui_internal.h"
 #include "cui/cui_render.h"
 
-/* Keep floating-point rounding consistent across SIMD and scalar paths on
- * targets with hardware FMA (e.g. ARM64 Clang defaults to -ffp-contract=fast). */
+/* No fused multiply-add in this file: it rounds once where the SIMD and the scalar blend round
+ * twice, and Clang on ARM64 fuses within an expression by default. */
 #if defined(__clang__)
 #  pragma STDC FP_CONTRACT OFF
 #endif
@@ -39,7 +39,9 @@
 #  define CUI__SW_SSE2 0
 #endif
 
-#if defined(__aarch64__) || defined(_M_ARM64)
+/* only Clang (macOS, iOS, Android): GCC on ARM ignores the pragma above and may fuse the
+ * multiply and add intrinsics, so it keeps the scalar blend */
+#if defined(__aarch64__) && defined(__clang__)
 #  include <arm_neon.h>
 #  define CUI__SW_NEON 1
 #else
@@ -325,19 +327,10 @@ static inline float cui__sat(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 
 /* The 8x8 Bayer threshold of the cell at (u, v), from the bits of x ^ y and y: the same
  * arithmetic as the shader, so both renderers light the same cells. */
-static const float cui__bayer8[64] = {
-    (0.5f/64.0f), (32.5f/64.0f), (8.5f/64.0f), (40.5f/64.0f), (2.5f/64.0f), (34.5f/64.0f), (10.5f/64.0f), (42.5f/64.0f),
-    (48.5f/64.0f), (16.5f/64.0f), (56.5f/64.0f), (24.5f/64.0f), (50.5f/64.0f), (18.5f/64.0f), (58.5f/64.0f), (26.5f/64.0f),
-    (12.5f/64.0f), (44.5f/64.0f), (4.5f/64.0f), (36.5f/64.0f), (14.5f/64.0f), (46.5f/64.0f), (6.5f/64.0f), (38.5f/64.0f),
-    (60.5f/64.0f), (28.5f/64.0f), (52.5f/64.0f), (20.5f/64.0f), (62.5f/64.0f), (30.5f/64.0f), (54.5f/64.0f), (22.5f/64.0f),
-    (3.5f/64.0f), (35.5f/64.0f), (11.5f/64.0f), (43.5f/64.0f), (1.5f/64.0f), (33.5f/64.0f), (9.5f/64.0f), (41.5f/64.0f),
-    (51.5f/64.0f), (19.5f/64.0f), (59.5f/64.0f), (27.5f/64.0f), (49.5f/64.0f), (17.5f/64.0f), (57.5f/64.0f), (25.5f/64.0f),
-    (15.5f/64.0f), (47.5f/64.0f), (7.5f/64.0f), (39.5f/64.0f), (13.5f/64.0f), (45.5f/64.0f), (5.5f/64.0f), (37.5f/64.0f),
-    (63.5f/64.0f), (31.5f/64.0f), (55.5f/64.0f), (23.5f/64.0f), (61.5f/64.0f), (29.5f/64.0f), (53.5f/64.0f), (21.5f/64.0f)
-};
-static CUI__HOT_INLINE float cui__sw_bayer(float u, float v) {
-    unsigned x = (unsigned)(int)floorf(u) & 7u, y = (unsigned)(int)floorf(v) & 7u;
-    return cui__bayer8[(y << 3) | x];
+static inline float cui__sw_bayer(float u, float v) {
+    unsigned x = (unsigned)(int)floorf(u) & 7u, y = (unsigned)(int)floorf(v) & 7u, a = x ^ y;
+    unsigned m = ((a & 1u) << 5) | ((y & 1u) << 4) | ((a & 2u) << 2) | ((y & 2u) << 1) | ((a & 4u) >> 1) | ((y & 4u) >> 2);
+    return ((float)m + 0.5f) / 64.0f;
 }
 
 /* Shadow falloff 0.5 * (1 - erf(z)) over the z a shadow uses (-4 to 2.8, outside it the
@@ -401,12 +394,15 @@ static cui__px cui__sample_rgba(const cui__sw_tex *t, float u, float v) {
     return o;
 }
 
+#if !CUI__SW_SSE2 && !CUI__SW_NEON
 static inline uint8_t cui__blend_ch(float s, uint8_t d, float ia) {
     return (uint8_t)(cui__sat(s + (d / 255.0f) * ia) * 255.0f + 0.5f);
 }
+#endif
 
-/* Bit-exact IEEE-754 SIMD premultiplied source-over blend matching cui__blend_ch
- * without FMA contraction (separate multiply then add). */
+/* Premultiplied source-over of one pixel. Every translucent pixel goes through here, also those
+ * of the table in cui__blend_run, so a pixel is the same whichever path draws it. The SIMD
+ * versions take the steps of cui__blend_ch in the same order and give the same bytes. */
 static CUI__HOT_INLINE void cui__blend_simd(uint8_t *p, float sr, float sg, float sb, float sa, bool bgra) {
     float ia = 1.0f - sa;
     int ri = bgra ? 2 : 0, bi = bgra ? 0 : 2;
@@ -502,78 +498,19 @@ static void cui__blend_run(uint8_t *p, int n, cui__px o, bool bgra, cui__blend_l
         return;
     }
     bool same = lut && lut->ok && memcmp(&lut->o, &o, sizeof o) == 0;
-    if (same && n < 8) {
+    if (n < 8 || (!same && (!lut || n < 384))) {   /* too short to pay for the table */
         for (int k = 0; k < n; k++) cui__blend_simd(p + (size_t)k * 4, o.r, o.g, o.b, o.a, bgra);
         return;
     }
-    if (!same && (!lut || n < 384)) {
-        float ia = 1.0f - o.a;
-#if CUI__SW_SSE2
-        __m128 vs = _mm_set_ps(o.a, bgra ? o.r : o.b, o.g, bgra ? o.b : o.r);
-        __m128 via = _mm_set1_ps(ia);
-        __m128 vzero = _mm_setzero_ps();
-        __m128 vone = _mm_set1_ps(1.0f);
-        __m128 v255 = _mm_set1_ps(255.0f);
-        __m128 vhalf = _mm_set1_ps(0.5f);
-        for (int k = 0; k < n; k++, p += 4) {
-            __m128 vd = _mm_set_ps(cui__u8_f[p[3]], cui__u8_f[p[2]], cui__u8_f[p[1]], cui__u8_f[p[0]]);
-            __m128 vr = _mm_add_ps(vs, _mm_mul_ps(vd, via));
-            vr = _mm_min_ps(_mm_max_ps(vr, vzero), vone);
-            vr = _mm_add_ps(_mm_mul_ps(vr, v255), vhalf);
-            __m128i vi = _mm_cvttps_epi32(vr);
-            vi = _mm_packs_epi32(vi, vi);
-            vi = _mm_packus_epi16(vi, vi);
-            uint32_t packed = (uint32_t)_mm_cvtsi128_si32(vi);
-            memcpy(p, &packed, 4);
-        }
-#elif CUI__SW_NEON
-        float src_a[4] = { bgra ? o.b : o.r, o.g, bgra ? o.r : o.b, o.a };
-        float32x4_t vs = vld1q_f32(src_a);
-        float32x4_t via = vdupq_n_f32(ia);
-        float32x4_t vzero = vdupq_n_f32(0.0f);
-        float32x4_t vone = vdupq_n_f32(1.0f);
-        float32x4_t v255 = vdupq_n_f32(255.0f);
-        float32x4_t vhalf = vdupq_n_f32(0.5f);
-        for (int k = 0; k < n; k++, p += 4) {
-            float dst_a[4] = { cui__u8_f[p[0]], cui__u8_f[p[1]], cui__u8_f[p[2]], cui__u8_f[p[3]] };
-            float32x4_t vd = vld1q_f32(dst_a);
-            float32x4_t vr = vaddq_f32(vs, vmulq_f32(vd, via));
-            vr = vminq_f32(vmaxq_f32(vr, vzero), vone);
-            vr = vaddq_f32(vmulq_f32(vr, v255), vhalf);
-            uint32x4_t vu = vcvtq_u32_f32(vr);
-            uint16x4_t v16 = vmovn_u32(vu);
-            uint8x8_t v8 = vmovn_u16(vcombine_u16(v16, v16));
-            uint32_t packed = vget_lane_u32(vreinterpret_u32_u8(v8), 0);
-            memcpy(p, &packed, 4);
-        }
-#else
-        for (int k = 0; k < n; k++, p += 4) {
-            p[ri] = cui__blend_ch(o.r, p[ri], ia);
-            p[1]  = cui__blend_ch(o.g, p[1],  ia);
-            p[bi] = cui__blend_ch(o.b, p[bi], ia);
-            p[3]  = cui__blend_ch(o.a, p[3],  ia);
-        }
-#endif
-        return;
-    }
     if (!same) {
-        float ia = 1.0f - o.a;
         for (int v = 0; v < 256; v++) {
-            lut->t[ri][v] = cui__blend_ch(o.r, (uint8_t)v, ia);
-            lut->t[1][v] = cui__blend_ch(o.g, (uint8_t)v, ia);
-            lut->t[bi][v] = cui__blend_ch(o.b, (uint8_t)v, ia);
-            lut->t[3][v] = cui__blend_ch(o.a, (uint8_t)v, ia);
+            uint8_t px[4] = { (uint8_t)v, (uint8_t)v, (uint8_t)v, (uint8_t)v };
+            cui__blend_simd(px, o.r, o.g, o.b, o.a, bgra);
+            for (int c = 0; c < 4; c++) lut->t[c][v] = px[c];
         }
         lut->o = o; lut->ok = true;
     }
-    int k = 0;
-    for (; k + 4 <= n; k += 4, p += 16) {
-        p[0]  = lut->t[0][p[0]];  p[1]  = lut->t[1][p[1]];  p[2]  = lut->t[2][p[2]];  p[3]  = lut->t[3][p[3]];
-        p[4]  = lut->t[0][p[4]];  p[5]  = lut->t[1][p[5]];  p[6]  = lut->t[2][p[6]];  p[7]  = lut->t[3][p[7]];
-        p[8]  = lut->t[0][p[8]];  p[9]  = lut->t[1][p[9]];  p[10] = lut->t[2][p[10]]; p[11] = lut->t[3][p[11]];
-        p[12] = lut->t[0][p[12]]; p[13] = lut->t[1][p[13]]; p[14] = lut->t[2][p[14]]; p[15] = lut->t[3][p[15]];
-    }
-    for (; k < n; k++, p += 4) {
+    for (int k = 0; k < n; k++, p += 4) {
         p[0] = lut->t[0][p[0]]; p[1] = lut->t[1][p[1]]; p[2] = lut->t[2][p[2]]; p[3] = lut->t[3][p[3]];
     }
 }
@@ -768,17 +705,7 @@ static bool cui__raster_quad(const cui__sw_job *job, const cui_vertex *v0, const
                         continue;
                     }
                     float al = ca * cui__u8_f[t];
-                    if (al <= 0.0005f) continue;
-                    if (al >= 0.9995f) {
-                        uint8_t op[4];
-                        op[ri] = (uint8_t)(cui__sat(cr * al) * 255.0f + 0.5f);
-                        op[1]  = (uint8_t)(cui__sat(cg * al) * 255.0f + 0.5f);
-                        op[bi] = (uint8_t)(cui__sat(cb * al) * 255.0f + 0.5f);
-                        op[3]  = 255;
-                        memcpy(dst, op, 4);
-                        continue;
-                    }
-                    cui__blend_simd(dst, cr * al, cg * al, cb * al, al, bgra);
+                    cui__blend(dst, (cui__px){ cr * al, cg * al, cb * al, al }, bgra);
                 }
                 continue;
             }

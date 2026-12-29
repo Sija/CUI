@@ -19754,6 +19754,9 @@ static void test_sw_scroll_blit(void) {
 
 /* ---- bit-exact SIMD/LUT blending parity vs scalar formula ---- */
 static uint8_t ref_blend_ch(float s, uint8_t d, float ia) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF   /* as in cui_render_sw.c: no fused multiply-add */
+#endif
     float v = s + (d / 255.0f) * ia;
     if (v < 0.0f) v = 0.0f; else if (v > 1.0f) v = 1.0f;
     return (uint8_t)(v * 255.0f + 0.5f);

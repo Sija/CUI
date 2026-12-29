@@ -28,7 +28,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Windows, software renderer: animations keep step with the display instead of a timer that ran slightly slow, and follow the refresh rate of the monitor the window is on ([#359](https://github.com/yappologistic/CUI/pull/359)).
 - Android 7 and later, software renderer: animations follow the display's refresh rate instead of a 60 Hz timer ([#360](https://github.com/yappologistic/CUI/pull/360)).
 - Wayland: scrolling with a touchpad moves the content as far as the fingers' movement asks for; it went more than four times as far. A swipe row follows the fingers, rests while they rest and settles when they lift. SDL3: the wheel scrolls what is under the pointer also when no movement came before it ([#361](https://github.com/yappologistic/CUI/pull/361)).
-- Software renderer: bit-exact SSE2/NEON premultiplied blending, SIMD solid fills, flat solid triangle runs, symmetric rounded-rect/shadow edge runs, and a faster exact-scale text row path.
+- Software renderer: a full frame takes about a third less time, and a frame with small changes about half as much: colors are blended with SSE2 or NEON, and the edges of boxes and shadows are drawn in runs. The pixels are the same, except that a color can be one step off from before on ARM64 with Clang, which used to round some of them differently ([#354](https://github.com/yappologistic/CUI/pull/354)).
 
 ### Fixed
 
@@ -93,6 +93,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Diff viewer: with a `language`, the lines of a block comment that begin with a space are drawn. They were empty. Code block: text after a tab in a comment and text after the 256th word of a line are drawn too ([#348](https://github.com/yappologistic/CUI/pull/348)).
 - Code editor: an undo or redo to a text that no longer fits in `cap` is refused and reported in `refused`. It was cut off before ([#244](https://github.com/yappologistic/CUI/pull/244)).
 - Command palette: an open menu or popover closes when the palette opens, instead of taking the arrow keys, Enter and Esc as well ([#368](https://github.com/yappologistic/CUI/pull/368)).
+- Software renderer: an image that shows a texture past its edge (coordinates outside 0 to 1) is painted again when that texture changes; an incremental frame kept the old pixels ([#356](https://github.com/yappologistic/CUI/pull/356)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
