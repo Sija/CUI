@@ -232,6 +232,31 @@ static void test_passwords(void) {
     cui_destroy(ui[1]);
 }
 
+typedef struct { char text[32]; bool show; } own_switch;
+
+static void build_own_switch(cui_ctx *ui, void *user) {
+    own_switch *s = user;
+    cui_input(ui, "pw", s->text, sizeof s->text, .label = "Password", .password = !s->show);
+}
+
+/* An app that shows the password with a checkbox of its own turns .password off */
+static void test_password_own_switch(void) {
+    cui_ctx *ui = context(true);
+    own_switch s = { .text = "open sesame" };
+    frame(ui, build_own_switch, &s);
+    s.show = true;
+    for (int i = 0; i < 3; i++) {
+        frame(ui, build_own_switch, &s);
+        CHECK(has_state(named(ui, "Password"), CUI_STATE_PASSWORD) && !says(ui, "sesame"));
+    }
+    s.text[0] = 0;                           /* what comes next was not a password */
+    frame(ui, build_own_switch, &s);
+    snprintf(s.text, sizeof s.text, "a name");
+    frame(ui, build_own_switch, &s);
+    CHECK(lacks_state(named(ui, "Password"), CUI_STATE_PASSWORD) && says(ui, "a name"));
+    cui_destroy(ui);
+}
+
 /* ---- order ---- */
 
 static void build_order(cui_ctx *ui, void *user) {
@@ -527,6 +552,7 @@ int main(void) {
     test_names();
     test_states();
     test_passwords();
+    test_password_own_switch();
     test_order();
     test_focus_and_bounds();
     test_scrolled_out();

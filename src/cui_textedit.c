@@ -980,12 +980,14 @@ static void cui__edit_dtor(cui_ctx *ui, void *data) {
 }
 
 /** Say what the field is. A password is never given out, also while the eye button shows it: that is
- * for the person at the screen, not for a program that reads along. */
-static void cui__field_say(cui_ctx *ui, int box, const char *buf, const cui_input_opts *o, bool multiline, bool disabled) {
+ * for the person at the screen, not for a program that reads along. An app with a switch of its own
+ * turns .password off for that, so a password stays one until its field has been empty. */
+static void cui__field_say(cui_ctx *ui, int box, cui_edit_state *e, const char *buf, const cui_input_opts *o, bool multiline, bool disabled) {
+    e->secret = o->password || (e->secret && *buf);
     uint32_t state = (disabled ? CUI_STATE_DISABLED : 0) | (o->read_only ? CUI_STATE_READ_ONLY : 0) |
-                     (multiline ? CUI_STATE_MULTILINE : 0) | (o->password ? CUI_STATE_PASSWORD : 0) |
+                     (multiline ? CUI_STATE_MULTILINE : 0) | (e->secret ? CUI_STATE_PASSWORD : 0) |
                      (o->error && *o->error ? CUI_STATE_INVALID : 0);
-    cui__say(ui, box, CUI_ROLE_TEXT_FIELD, state, o->label, cui__display_len(o->label), o->password ? NULL : buf);
+    cui__say(ui, box, CUI_ROLE_TEXT_FIELD, state, o->label, cui__display_len(o->label), e->secret ? NULL : buf);
 }
 
 /** Build the editor and its chrome with a shared disabled state. */
@@ -1208,7 +1210,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         cui__field_message(ui, o->hint, o->error);
         cui__close(ui);
     }
-    cui__field_say(ui, box, buf, o, multiline, disabled);
+    cui__field_say(ui, box, e, buf, o, multiline, disabled);
     ui->last_id = id;
     ui->last_node = outer >= 0 ? outer : box;   /* not its suffix, button or message: components size the field by it */
     ui->text_unshaped = unshaped;

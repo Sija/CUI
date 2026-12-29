@@ -5536,11 +5536,13 @@ enum {
     CUI_STATE_BUSY      = 1 << 5,   /* a loading button: it takes the focus but no click */
     CUI_STATE_READ_ONLY = 1 << 6,
     CUI_STATE_MULTILINE = 1 << 7,
-    CUI_STATE_PASSWORD  = 1 << 8,   /* value is always NULL, also while the field shows its text */
+    CUI_STATE_PASSWORD  = 1 << 8,   /* value is always NULL, also while the field shows its text, and after
+                                     * .password is turned off until the field has been empty */
     CUI_STATE_INVALID   = 1 << 9,   /* the field has an error */
     CUI_STATE_OFFSCREEN = 1 << 10   /* built, but scrolled or clipped out of view */
 };
 
+/* CUI hands these out and never takes one, so new fields can follow at the end. */
 typedef struct cui_semantics_node {
     cui_id id;            /* unique in this context only; cui_focus_id takes it */
     cui_role role;

@@ -123,7 +123,7 @@ for (int i = 0; i < cui_semantics_count(ui); i++) {
 }
 ```
 
-The result is that of the last finished frame. It stays valid until the next `cui_end_frame`, or until you turn it off or destroy the context, so it can also be read while a frame is built, for example after `cui_app_frame` returns. It needs no window: `cui_create(NULL)` is enough. A password field never gives out its text, also while its eye button shows it. A component without a label or tooltip has no name (`NULL`): a placeholder is not one, and the clear button of a search field has none yet. Under an open dialog or sheet only its own components are listed.
+The result is that of the last finished frame. It stays valid until the next `cui_end_frame`, or until you turn it off or destroy the context, so it can also be read while a frame is built, for example after `cui_app_frame` returns. It needs no window: `cui_create(NULL)` is enough. A password field never gives out its text, also while its eye button shows it. With a switch of your own that turns `.password` off, the text stays out until the field has been empty. A component without a label or tooltip has no name (`NULL`): a placeholder is not one, and the clear button of a search field has none yet. Under an open dialog or sheet only its own components are listed.
 
 Other components say nothing yet, the text beside a control is not linked to it, and CUI has no bridge to a screen reader, so this alone does not make an app accessible.
 

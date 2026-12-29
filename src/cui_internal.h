@@ -1057,6 +1057,7 @@ typedef struct cui_edit_state {
     bool had_focus;
     bool init;
     bool show_password;
+    bool secret;               /* a password field, or one that was and still has text: see cui__field_say */
 } cui_edit_state;
 void cui__edit_attach(cui_ctx *ui, cui_id id, cui_edit_state *e);   /* once per state: the history is freed with it */
 /* Snapshot before an edit. kind: 1 insert, 2 delete, 3 other; edits of the
