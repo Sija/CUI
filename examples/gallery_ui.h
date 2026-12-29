@@ -11,11 +11,13 @@ enum {
 
 typedef struct gallery {
     int page;
+    /* overview */
+    bool weekly;
     /* buttons */
     bool loading;
     int seg_view, seg_size;
     /* inputs */
-    char name[64], email[96], password[64], search[64], bio[512], amount_text[32];
+    char name[64], email[96], password[64], new_password[64], search[64], bio[512], amount_text[32];
     double quantity;
     cui_date date;
     cui_color color;
@@ -35,6 +37,10 @@ typedef struct gallery {
     int tab, tab2, page_index, step;
     /* overlays */
     bool dialog_open, sheet_open, palette_open, confirm_open;
+    bool only_active, archived;                  /* the filter popover */
+    float min_score;
+    bool public_profile;                         /* the profile dialog */
+    bool comments, mentions, digest;             /* the notifications sheet */
     bool drawer;            /* the page list on a narrow window */
     /* data */
     bool acc[3];

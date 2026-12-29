@@ -49,6 +49,10 @@ void gallery_init(gallery *g) {
     g->selected_row = 1;
     g->sort.column = 0;
     g->selected_file = 2;
+    g->only_active = true;
+    g->min_score = 40;
+    g->public_profile = true;
+    g->comments = true; g->mentions = true;
     for (int i = 0; i < 5; i++) g->task_order[i] = i;
 }
 
@@ -156,7 +160,7 @@ static void page_overview(cui_ctx *ui, gallery *g) {
             }
             cui_input(ui, "ov-name", g->name, sizeof g->name, .label = "Name", .placeholder = "Your name");
             cui_input(ui, "ov-email", g->email, sizeof g->email, .label = "Email", .icon = CUI_ICON_MAIL, .placeholder = "you@company.com");
-            cui_checkbox(ui, "Email me a weekly summary", &g->terms);
+            cui_checkbox(ui, "Email me a weekly summary", &g->weekly);
             if (cui_button(ui, "Create workspace", .variant = CUI_BUTTON_PRIMARY, .full_width = true))
                 cui_toast(ui, "Workspace created", .description = "It is empty for now. Start with a project.", .tone = CUI_TONE_SUCCESS);
         }
@@ -288,8 +292,8 @@ static void page_inputs(cui_ctx *ui, gallery *g) {
             if (cui_otp_input(ui, "otp", g->otp, 6)) cui_toast(ui, "Code entered", .tone = CUI_TONE_SUCCESS);
         }
         cui_column(ui, .gap = 8) {
-            cui_input(ui, "new-pw", g->password, sizeof g->password, .label = "New password", .password = true, .placeholder = "Try a long passphrase");
-            cui_password_strength(ui, g->password);
+            cui_input(ui, "new-pw", g->new_password, sizeof g->new_password, .label = "New password", .password = true, .placeholder = "Try a long passphrase");
+            cui_password_strength(ui, g->new_password);
         }
     }
     section(ui, "Pickers", NULL);
@@ -412,9 +416,9 @@ static void page_overlays(cui_ctx *ui, gallery *g) {
             if (cui_button(ui, "Filters", .icon = CUI_ICON_FILTER)) cui_popover_toggle(ui, "filters");
             cui_popover(ui, "filters", .width = 280) {
                 cui_label(ui, "Filter results");
-                cui_checkbox(ui, "Only active", &g->newsletter);
-                cui_checkbox(ui, "Include archived", &g->marketing);
-                cui_slider(ui, "Minimum score", &g->brightness, 0, 100, .show_value = true);
+                cui_checkbox(ui, "Only active", &g->only_active);
+                cui_checkbox(ui, "Include archived", &g->archived);
+                cui_slider(ui, "Minimum score", &g->min_score, 0, 100, .show_value = true);
                 cui_row(ui, .gap = 8, .justify = CUI_JUSTIFY_END) {
                     if (cui_button(ui, "Apply", .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM)) cui_popover_close(ui, "filters");
                 }
@@ -772,7 +776,7 @@ static void dialogs(cui_ctx *ui, gallery *g) {
     cui_dialog(ui, "Edit profile", &g->dialog_open, .description = "Changes are visible to your team.", .draggable = true, .resizable = true) {
         cui_input(ui, "dlg-name", g->name, sizeof g->name, .label = "Name");
         cui_input(ui, "dlg-email", g->email, sizeof g->email, .label = "Email", .icon = CUI_ICON_MAIL);
-        cui_switch(ui, "Public profile", &g->wifi);
+        cui_switch(ui, "Public profile", &g->public_profile);
         cui_dialog_footer(ui) {
             if (cui_button(ui, "Cancel")) g->dialog_open = false;
             if (cui_button(ui, "Save changes", .variant = CUI_BUTTON_PRIMARY)) {
@@ -791,9 +795,9 @@ static void dialogs(cui_ctx *ui, gallery *g) {
         }
     }
     cui_sheet(ui, "Notifications", &g->sheet_open, .description = "Choose what we tell you about.") {
-        cui_switch(ui, "Comments", &g->newsletter, .description = "When someone replies to you.");
-        cui_switch(ui, "Mentions", &g->wifi, .description = "When someone mentions you.");
-        cui_switch(ui, "Weekly digest", &g->bluetooth, .description = "A summary every Monday.");
+        cui_switch(ui, "Comments", &g->comments, .description = "When someone replies to you.");
+        cui_switch(ui, "Mentions", &g->mentions, .description = "When someone mentions you.");
+        cui_switch(ui, "Weekly digest", &g->digest, .description = "A summary every Monday.");
         cui_separator(ui);
         cui_label(ui, "Recent");
         cui_list_item(ui, "Jonas commented on Release 1.0", .avatar = "Jonas Berg", .subtitle = "2 minutes ago");
