@@ -10985,6 +10985,53 @@ static void test_truncated_tooltip_covered(void) {
     cui_destroy(ui);
 }
 
+/* the button of an open menu or popover ----------------------------------- */
+
+typedef struct { bool popover; cui_id button; } opener_ctx;
+static void build_opener(cui_ctx *ui, void *u) {
+    opener_ctx *o = u;
+    cui_column(ui, .pad = 60) {
+        if (o->popover) {
+            if (cui_icon_button(ui, CUI_ICON_SHARE_2, .tooltip = "Share", .selected = cui_popover_is_open(ui, "pop"))) cui_popover_toggle(ui, "pop");
+            o->button = cui_last_id(ui);
+            if (cui_popover_begin(ui, "pop", NULL)) { cui_text(ui, "Link"); cui_popover_end(ui); }
+        } else {
+            bool open = cui_menu_begin(ui, "Actions", &(cui_menu_opts){ .icon_only = true });
+            if (open) { cui_menu_item(ui, "Rename"); cui_menu_end(ui); }
+            else o->button = cui_last_id(ui);
+        }
+    }
+}
+
+/** The vertices of the settled frame while the pointer rests on the button, with its tooltip if it has one. */
+static int rest_on_opener(cui_ctx *ui, opener_ctx *o) {
+    run(ui, build_opener, o, 90);
+    return cui_get_draw_data(ui)->vertex_count;
+}
+
+static void test_opener_tooltip(void) {
+    printf("tooltip: none for the button of an open menu or popover\n");
+    for (int popover = 0; popover < 2; popover++) {
+        cui_ctx *ui = new_ctx();
+        opener_ctx o = { popover, 0 };
+        cui_input_mouse_move(ui, 600, 500);
+        int plain = rest_on_opener(ui, &o);
+        cui_vec2 c = center(rect_of(ui, o.button));
+        cui_input_mouse_move(ui, c.x, c.y);
+        int hint = rest_on_opener(ui, &o);
+        CHECK(hint > plain);
+        click_at(ui, build_opener, &o, c.x, c.y);
+        int on_button = rest_on_opener(ui, &o);
+        cui_input_mouse_move(ui, 600, 500);
+        int away = rest_on_opener(ui, &o);
+        CHECK(away > plain);           /* it is open */
+        CHECK(on_button == away);      /* and nothing else shows */
+        click_at(ui, build_opener, &o, c.x, c.y);
+        CHECK(rest_on_opener(ui, &o) == hint);   /* closed: the tooltip is back */
+        cui_destroy(ui);
+    }
+}
+
 /* scroll edge fades ------------------------------------------------------ */
 
 typedef struct { bool fade; int rows; } fade_ctx;
@@ -20208,6 +20255,7 @@ int main(void) {
     test_tooltip_utf8_limit();
     test_label_tooltip_utf8_limit();
     test_truncated_tooltip_covered();
+    test_opener_tooltip();
     test_number_roll();
     test_long_number_roll();
     test_punctuation_keys();
