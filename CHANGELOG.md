@@ -29,7 +29,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Android 7 and later, software renderer: animations follow the display's refresh rate instead of a 60 Hz timer ([#360](https://github.com/yappologistic/CUI/pull/360)).
 - Wayland: scrolling with a touchpad moves the content as far as the fingers' movement asks for; it went more than four times as far. A swipe row follows the fingers, rests while they rest and settles when they lift. SDL3: the wheel scrolls what is under the pointer also when no movement came before it ([#361](https://github.com/yappologistic/CUI/pull/361)).
 - Software renderer: a full frame takes about a third less time, and a frame with small changes about half as much: colors are blended with SSE2 or NEON, and the edges of boxes and shadows are drawn in runs. The pixels are the same, except that a color can be one step off from before on ARM64 with Clang, which used to round some of them differently ([#354](https://github.com/yappologistic/CUI/pull/354)).
-- Software renderer: paint disjoint dirty rectangles in one pre-cull and thread-pool dispatch (`cui__sw_paint_rects`) and clear each strip in parallel inside worker threads.
+- Software renderer: with several threads, a full frame takes about a quarter less time, as each thread also clears the part it draws. What changed in different places of the window is painted in one pass, and what did not change between them is left alone, so scrolling a list draws only the rows that come into view ([#355](https://github.com/yappologistic/CUI/pull/355)).
 
 ### Fixed
 

@@ -1666,6 +1666,8 @@ static bool cui__sw_try_scroll_blit(
     return blitted;
 }
 
+static inline bool cui__sw_tile_changed(const cui_sw_renderer *r, int i) { return r->tiles[i] != r->prev[i] || r->force[i]; }
+
 /** Paints the entire screenshot without changing the window's incremental render state. */
 void cui__sw_render_screenshot(cui_sw_renderer *r, const cui_draw_data *dd, void *rgba, int stride) {
     int width = dd->width_px, height = dd->height_px;
@@ -1760,23 +1762,28 @@ void cui_sw_render(cui_sw_renderer *r, const cui_draw_data *dd, void *pixels, in
         for (int i = 0; i < CUI__MAX_SCROLL_BLITS; i++) {
             if (r->scroll_caches[i].last_frame != r->frame_seq) r->scroll_caches[i].valid = false;
         }
-        /* one span of changed tiles per tile row; rows with overlapping spans are joined */
-        int rx0 = 0, rx1 = 0, ry0 = -1, ry1 = 0, dirty_tiles = 0;
-        for (int ty = 0; ty <= th; ty++) {
-            int a = -1, b = -1;
-            if (ty < th) for (int tx = 0; tx < tw; tx++) if (r->tiles[ty * tw + tx] != r->prev[ty * tw + tx] || r->force[ty * tw + tx]) { if (a < 0) a = tx; b = tx; dirty_tiles++; }
-            if (a >= 0 && ry0 >= 0 && a <= rx1 && b >= rx0 - 1) { rx0 = CUI_MIN(rx0, a); rx1 = CUI_MAX(rx1, b); ry1 = ty; continue; }
-            if (ry0 >= 0) {   /* queue the rectangle so far */
-                int x0 = rx0 * CUI__SW_TILE, y0 = ry0 * CUI__SW_TILE, x1 = CUI_MIN(width, (rx1 + 1) * CUI__SW_TILE), y1 = CUI_MIN(height, (ry1 + 1) * CUI__SW_TILE);
+        /* rectangles of changed tiles: a run in one row, as far down as all of it changed. Clean
+         * tiles are never painted, such as the area just scrolled between two changed edges. */
+        for (int ty = 0; ty < th; ty++) {
+            for (int tx = 0; tx < tw; tx++) {
+                if (!cui__sw_tile_changed(r, ty * tw + tx)) continue;
+                int ex = tx + 1, ey = ty + 1;
+                while (ex < tw && cui__sw_tile_changed(r, ty * tw + ex)) ex++;
+                for (; ey < th; ey++) {
+                    int k = tx;
+                    while (k < ex && cui__sw_tile_changed(r, ey * tw + k)) k++;
+                    if (k < ex) break;
+                }
+                for (int y = ty; y < ey; y++)
+                    for (int x = tx; x < ex; x++) { r->prev[y * tw + x] = r->tiles[y * tw + x]; r->force[y * tw + x] = 0; }
+                int x0 = tx * CUI__SW_TILE, y0 = ty * CUI__SW_TILE, x1 = CUI_MIN(width, ex * CUI__SW_TILE), y1 = CUI_MIN(height, ey * CUI__SW_TILE);
                 cui__sw_push_pending(r, dd, pixels, width, height, stride, fmt, pending, &npending, x0, y0, x1, y1);
                 cui__sw_add_damage(r, x0, y0, x1, y1);
-                ry0 = -1;
+                tx = ex - 1;
             }
-            if (a >= 0) { rx0 = a; rx1 = b; ry0 = ry1 = ty; }
         }
         if (npending > 0)
             cui__sw_paint_rects(r, dd, pixels, width, height, stride, fmt, (const int (*)[4])pending, npending);
-        (void)dirty_tiles;
     }
     uint64_t *t = r->prev; r->prev = r->tiles; r->tiles = t;
 }

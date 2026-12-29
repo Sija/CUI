@@ -19752,6 +19752,35 @@ static void test_sw_scroll_blit(void) {
     }
 }
 
+/* two boxes that change at the ends of a wide window: what lies between them is not painted again */
+static void build_sw_apart(cui_ctx *ui, void *u) {
+    cui_color c = *(int *)u ? CUI_RGB(0xff0000) : CUI_RGB(0x0000ff);
+    cui_draw_rect(ui, (cui_rect){ 10, 10, 20, 20 }, CUI_CORNERS(0), c);
+    cui_draw_rect(ui, (cui_rect){ 370, 10, 20, 20 }, CUI_CORNERS(0), c);
+    cui_draw_rect(ui, (cui_rect){ 10, 74, 380, 20 }, CUI_CORNERS(0), c);   /* a wide row below */
+}
+static void test_sw_changed_runs(void) {
+    printf("software renderer: clean tiles between changed ones are left alone\n");
+    cui_sw_renderer *sw = cui_sw_create();
+    cui_sw_set_incremental(sw, true);
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(sw) });
+    cui_set_viewport(ui, 400, 128, 1);
+    unsigned char *px = calloc(400 * 128, 4);
+    int on = 0;
+    run(ui, build_sw_apart, &on, 1);
+    cui_sw_render(sw, cui_get_draw_data(ui), px, 400, 128, 1600, CUI_SW_RGBA);
+    on = 1;
+    run(ui, build_sw_apart, &on, 1);
+    unsigned char *mark = px + (20 * 400 + 200) * 4;
+    memset(mark, 77, 4);
+    cui_sw_render(sw, cui_get_draw_data(ui), px, 400, 128, 1600, CUI_SW_RGBA);
+    CHECK(mark[0] == 77);                              /* not painted */
+    CHECK(px[(20 * 400 + 20) * 4] == 255 && px[(20 * 400 + 380) * 4] == 255 && px[(84 * 400 + 200) * 4] == 255);
+    free(px);
+    cui_destroy(ui);
+    cui_sw_destroy(sw);
+}
+
 /* ---- bit-exact SIMD/LUT blending parity vs scalar formula ---- */
 static uint8_t ref_blend_ch(float s, uint8_t d, float ia) {
 #if defined(__clang__)
@@ -21695,6 +21724,7 @@ int main(void) {
     test_sw_incremental();
     test_spotlight_clip_and_smooth();
     test_sw_scroll_blit();
+    test_sw_changed_runs();
     test_sw_blend_simd_exact();
     test_sw_texture_edges();
     test_sw_texture_outside();
