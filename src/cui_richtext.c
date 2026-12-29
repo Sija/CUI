@@ -1918,6 +1918,20 @@ static rt_pos rt_hit_doc(cui_ctx *ui, const rt_state *st, float doc_x, float doc
 /* Shared undo / redo & document mutations                                  */
 /* ------------------------------------------------------------------------ */
 
+/* Read the n bytes of HTML in the buffer as the document, with the caret and the selection where they
+ * still fit. A drag and the mark for the next letter belong to the old document and end. */
+static void rt_reload(cui_ctx *ui, rt_state *st, const char *html, int n) {
+    rt_parse_html(ui, &st->doc, html, n);
+    st->caret = rt_pos_clamp(&st->doc, st->caret);
+    st->anchor = rt_pos_clamp(&st->doc, st->anchor);
+    st->ed.cursor = st->ed.anchor = st->ed.last_cursor = rt_pos_to_flat(&st->doc, st->caret);
+    st->drag_unit = 0;
+    st->has_active_mark = false;
+    st->html_len = n;
+    st->html_hash = rt_hash_bytes(html, n);
+    rt_touch_doc(st);
+}
+
 static void rt_clear_clip(cui_ctx *ui, rt_state *st) {
     cui__free(ui, st->clip_plain); st->clip_plain = NULL;
     cui__free(ui, st->clip_html); st->clip_html = NULL;
@@ -2493,18 +2507,10 @@ static cui_color rt_paint_mark_color(cui_ctx *ui, const rt_paint_data *p, rt_mar
     return p->fg;
 }
 
-static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
-    rt_paint_data *p = data;
-    cui_rect r = n->rect;
-    if (r.h > p->view_h + 64.0f) cui_request_redraw(ui);
-    cui_push_clip(ui, r);
-
+/* what stands beside or behind a block's text: the card of a code block, a quote's rail, a rule, a bullet or number */
+static void rt_paint_chrome(cui_ctx *ui, const rt_paint_data *p, cui_rect r, rt_pos slo, rt_pos shi) {
     float scroll_y = (float)p->sy, right = r.x + RT_PAD_X + p->content_w;
-    rt_pos slo, shi;
-    rt_sel_norm(p->caret, p->anchor, &slo, &shi);
     bool has_sel = rt_pos_cmp(slo, shi) != 0;
-
-    /* 1. Block chrome (visible blocks only) */
     for (int vi = 0; vi < p->vis_count; vi++) {
         const rt_paint_blk *vb = &p->vis[vi];
         float by0 = r.y + vb->y0 - scroll_y;
@@ -2540,8 +2546,134 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
                                 p->fg2, num, -1, true);
         }
     }
+}
 
-    /* 2. Placeholder when empty */
+/* the selection band on one visual line; `extends` marks a break inside the selection with a sliver after the text */
+static void rt_paint_line_sel(cui_ctx *ui, const rt_paint_data *p, const rt_paint_blk *vb, int loc, float x0, float ly, rt_pos slo, rt_pos shi) {
+    const rt_vline *ln = &vb->lines[loc];
+    const char *btxt = vb->text;
+    uint8_t bk = vb->kind;
+    int bi = vb->blk_idx;
+    if (bi < slo.blk || bi > shi.blk) return;
+    int b_lo = bi == slo.blk ? slo.off : 0;
+    int b_hi = bi == shi.blk ? shi.off : vb->len;
+    int a0 = CUI_MAX(b_lo, ln->byte_start);
+    int a1 = CUI_MIN(b_hi, ln->byte_end);
+    bool extends = (bi < shi.blk) || (b_hi > ln->byte_end && loc + 1 < vb->line_count);
+    if (a1 > a0 || (extends && b_lo <= ln->byte_end)) {
+        if (ln->seg_count == 0) {
+            if (extends) cui_draw_rect(ui, (cui_rect){ x0, ly, 5.0f, ln->h }, CUI_CORNERS(2), p->sel_c);
+        } else {
+            for (int k = 0; k < ln->seg_count; k++) {
+                const rt_vseg *s = &vb->segs[ln->seg_first + k];
+                int sa = CUI_MAX(a0, s->off);
+                int sb = CUI_MIN(a1, s->off + s->len);
+                if (sb <= sa) continue;
+                bool si = false;
+                cui_font f = rt_seg_font(&p->fonts, bk, s->mark, &si);
+                float sz = rt_seg_size(&p->fonts, bk, s->mark);
+                float pad = (bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE) && s->code_lead) ? rt_code_pad(p->fonts.body_size) : 0;
+#ifdef CUI_TEXT_SHAPING
+                if (!p->unshaped && cui__text_has_rtl(btxt + s->off, s->len)) {
+                    cui_edit_line el;
+                    if (cui__edit_line(ui, f, sz, btxt + s->off, s->len, vb->rtl ? 1 : 0, &el)) {
+                        cui_edit_span *sp = cui__frame_alloc(ui, sizeof *sp * (size_t)CUI_MAX(el.n, 1));
+                        int sc = sp ? cui__el_spans(&el, sa - s->off, sb - s->off, sp, el.n) : 0;
+                        for (int m = 0; m < sc; m++) {
+                            cui_draw_rect(ui, (cui_rect){ x0 + s->x + pad + sp[m].l, ly, sp[m].r - sp[m].l, ln->h }, CUI_CORNERS(2), p->sel_c);
+                        }
+                        continue;
+                    }
+                }
+#endif
+                float sx0 = x0 + s->x + (sa == s->off ? 0 : pad + cui__text_width(ui, f, sz, btxt + s->off, sa - s->off, bk == RT_BK_CODE));
+                float sx1 = x0 + s->x + (sb == s->off + s->len ? s->w : pad + cui__text_width(ui, f, sz, btxt + s->off, sb - s->off, bk == RT_BK_CODE));
+                if (sx1 > sx0) cui_draw_rect(ui, (cui_rect){ sx0, ly, sx1 - sx0, ln->h }, CUI_CORNERS(2), p->sel_c);
+            }
+            if (extends) {
+                const rt_vseg *edge = &vb->segs[ln->seg_first + ln->seg_count - 1];
+                float ex = x0 + edge->x + edge->w;
+                cui_draw_rect(ui, (cui_rect){ ex, ly, 5.0f, ln->h }, CUI_CORNERS(2), p->sel_c);
+            }
+        }
+    }
+}
+
+/* the styled runs of one visual line */
+static void rt_paint_line_text(cui_ctx *ui, const rt_paint_data *p, const rt_paint_blk *vb, const rt_vline *ln, float x0, float ly, float base) {
+    const char *btxt = vb->text;
+    uint8_t bk = vb->kind;
+    for (int k = 0; k < ln->seg_count; k++) {
+        const rt_vseg *s = &vb->segs[ln->seg_first + k];
+        bool synth_it = false;
+        cui_font font = rt_seg_font(&p->fonts, bk, s->mark, &synth_it);
+        float sz = rt_seg_size(&p->fonts, bk, s->mark);
+        cui_color col = rt_paint_mark_color(ui, p, s->mark, bk);
+        float sx = x0 + s->x;
+        float th = CUI_MAX(1.0f, sz / 13.0f);
+
+        if (bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE)) {
+            float ch = sz * 1.48f;
+            cui_draw_rect(ui, (cui_rect){ sx, ly + (ln->h - ch) * 0.5f, s->w, ch }, CUI_CORNERS(4), p->code_bg);
+        }
+        float tx = sx + ((bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE) && s->code_lead) ? rt_code_pad(p->fonts.body_size) : 0);
+        int v0 = ui->dl.vtx_count;
+        cui__draw_text_line(ui, font, sz, tx, base - cui__font_ascent(ui, font, sz), col, btxt + s->off, s->len, bk == RT_BK_CODE);
+        if (synth_it) cui__shear_text(ui, v0, base);
+        if (s->mark.flags & RT_M_STRIKE) {
+            cui_draw_rect(ui, (cui_rect){ sx, base - sz * 0.30f, s->w, th }, CUI_CORNERS(0), col);
+        }
+        if ((s->mark.flags & RT_M_UNDERLINE) || s->mark.link >= 0) {
+            float ua = s->mark.link >= 0 && !(s->mark.flags & RT_M_UNDERLINE) ? 0.60f : 1.0f;
+            cui_draw_rect(ui, (cui_rect){ sx, base + CUI_MAX(1.5f, sz * 0.14f), s->w, th }, CUI_CORNERS(0), cui_alpha(col, ua));
+        }
+    }
+}
+
+static void rt_paint_caret(cui_ctx *ui, const rt_paint_data *p, const rt_paint_blk *vb, const rt_vline *ln, float x0, float ly) {
+    const char *btxt = vb->text;
+    uint8_t bk = vb->kind;
+    float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
+    float a = (blink > 0.35f || p->caret_phase < 0.5) ? 1.0f : 0.0f;
+    float cx = x0;
+    if (ln->seg_count == 0) {
+        if (vb->align == RT_AL_CENTER) cx = x0 + vb->content_w * 0.5f;
+        else if (vb->align == RT_AL_RIGHT) cx = x0 + vb->content_w;
+    } else if (p->caret.off <= ln->byte_start) {
+        cx = x0 + vb->segs[ln->seg_first].x;
+    } else {
+        const rt_vseg *last = &vb->segs[ln->seg_first + ln->seg_count - 1];
+        cx = x0 + last->x + last->w;
+        for (int k = 0; k < ln->seg_count; k++) {
+            const rt_vseg *s = &vb->segs[ln->seg_first + k];
+            if (p->caret.off >= s->off && p->caret.off <= s->off + s->len) {
+                cx = x0 + rt_seg_x_for_off(ui, &p->fonts, bk, vb->rtl, p->unshaped, btxt, s, p->caret.off);
+                break;
+            }
+        }
+    }
+    float bsz = rt_block_font_size(&p->fonts, bk);
+    cui_font bf = rt_block_is_heading(bk) ? p->fonts.bold : (bk == RT_BK_CODE ? p->fonts.mono : p->fonts.reg);
+    float fh = cui__font_line_height(ui, bf, bsz);
+    float cy = ly + (ln->h - fh) * 0.5f;
+    float cl = roundf(cx * ui->scale) / ui->scale - 0.5f;
+    cui_draw_rect(ui, (cui_rect){ cl, cy, 1.75f, fh }, CUI_CORNERS(0.75f), cui_alpha(p->caret_c, a));
+}
+
+static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
+    rt_paint_data *p = data;
+    cui_rect r = n->rect;
+    if (r.h > p->view_h + 64.0f) cui_request_redraw(ui);
+    cui_push_clip(ui, r);
+
+    float scroll_y = (float)p->sy;
+    rt_pos slo, shi;
+    rt_sel_norm(p->caret, p->anchor, &slo, &shi);
+    bool has_sel = rt_pos_cmp(slo, shi) != 0;
+
+    rt_paint_chrome(ui, p, r, slo, shi);
+
+    /* placeholder */
     if (p->empty && p->placeholder && p->placeholder[0] && p->vis_count > 0 && p->vis[0].line_count > 0) {
         const rt_paint_blk *vb = &p->vis[0];
         const rt_vline *fl = &vb->lines[0];
@@ -2552,7 +2684,7 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
                             p->muted_c, p->placeholder, (int)strlen(p->placeholder), false);
     }
 
-    /* 3. Selection highlights, text segments & caret (visible blocks only) */
+    /* selection, text and caret of the lines in view */
     bool saved_unshaped = ui->text_unshaped;
     ui->text_unshaped = p->unshaped;
 #ifdef CUI_TEXT_SHAPING
@@ -2566,7 +2698,6 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
         int bi = vb->blk_idx;
         uint8_t bk = vb->kind;
         float x0 = r.x + vb->x_left;
-        const char *btxt = vb->text;
 
 #ifdef CUI_TEXT_SHAPING
         if (!p->unshaped) {
@@ -2591,108 +2722,9 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
                 continue;
             }
 
-            /* selection band on this visual line */
-            if (has_sel && bi >= slo.blk && bi <= shi.blk) {
-                int b_lo = bi == slo.blk ? slo.off : 0;
-                int b_hi = bi == shi.blk ? shi.off : vb->len;
-                int a0 = CUI_MAX(b_lo, ln->byte_start);
-                int a1 = CUI_MIN(b_hi, ln->byte_end);
-                bool extends = (bi < shi.blk) || (b_hi > ln->byte_end && loc + 1 < vb->line_count);
-                if (a1 > a0 || (extends && b_lo <= ln->byte_end)) {
-                    if (ln->seg_count == 0) {
-                        if (extends) cui_draw_rect(ui, (cui_rect){ x0, ly, 5.0f, ln->h }, CUI_CORNERS(2), p->sel_c);
-                    } else {
-                        for (int k = 0; k < ln->seg_count; k++) {
-                            const rt_vseg *s = &vb->segs[ln->seg_first + k];
-                            int sa = CUI_MAX(a0, s->off);
-                            int sb = CUI_MIN(a1, s->off + s->len);
-                            if (sb <= sa) continue;
-                            bool si = false;
-                            cui_font f = rt_seg_font(&p->fonts, bk, s->mark, &si);
-                            float sz = rt_seg_size(&p->fonts, bk, s->mark);
-                            float pad = (bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE) && s->code_lead) ? rt_code_pad(p->fonts.body_size) : 0;
-#ifdef CUI_TEXT_SHAPING
-                            if (!p->unshaped && cui__text_has_rtl(btxt + s->off, s->len)) {
-                                cui_edit_line el;
-                                if (cui__edit_line(ui, f, sz, btxt + s->off, s->len, vb->rtl ? 1 : 0, &el)) {
-                                    cui_edit_span *sp = cui__frame_alloc(ui, sizeof *sp * (size_t)CUI_MAX(el.n, 1));
-                                    int sc = sp ? cui__el_spans(&el, sa - s->off, sb - s->off, sp, el.n) : 0;
-                                    for (int m = 0; m < sc; m++) {
-                                        cui_draw_rect(ui, (cui_rect){ x0 + s->x + pad + sp[m].l, ly, sp[m].r - sp[m].l, ln->h }, CUI_CORNERS(2), p->sel_c);
-                                    }
-                                    continue;
-                                }
-                            }
-#endif
-                            float sx0 = x0 + s->x + (sa == s->off ? 0 : pad + cui__text_width(ui, f, sz, btxt + s->off, sa - s->off, bk == RT_BK_CODE));
-                            float sx1 = x0 + s->x + (sb == s->off + s->len ? s->w : pad + cui__text_width(ui, f, sz, btxt + s->off, sb - s->off, bk == RT_BK_CODE));
-                            if (sx1 > sx0) cui_draw_rect(ui, (cui_rect){ sx0, ly, sx1 - sx0, ln->h }, CUI_CORNERS(2), p->sel_c);
-                        }
-                        if (extends) {
-                            const rt_vseg *edge = &vb->segs[ln->seg_first + ln->seg_count - 1];
-                            float ex = x0 + edge->x + edge->w;
-                            cui_draw_rect(ui, (cui_rect){ ex, ly, 5.0f, ln->h }, CUI_CORNERS(2), p->sel_c);
-                        }
-                    }
-                }
-            }
-
-            /* draw styled segments */
-            float base = r.y + vb->y0 + ln->rel_base_y - scroll_y;
-            for (int k = 0; k < ln->seg_count; k++) {
-                const rt_vseg *s = &vb->segs[ln->seg_first + k];
-                bool synth_it = false;
-                cui_font font = rt_seg_font(&p->fonts, bk, s->mark, &synth_it);
-                float sz = rt_seg_size(&p->fonts, bk, s->mark);
-                cui_color col = rt_paint_mark_color(ui, p, s->mark, bk);
-                float sx = x0 + s->x;
-                float th = CUI_MAX(1.0f, sz / 13.0f);
-
-                if (bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE)) {
-                    float ch = sz * 1.48f;
-                    cui_draw_rect(ui, (cui_rect){ sx, ly + (ln->h - ch) * 0.5f, s->w, ch }, CUI_CORNERS(4), p->code_bg);
-                }
-                float tx = sx + ((bk != RT_BK_CODE && (s->mark.flags & RT_M_CODE) && s->code_lead) ? rt_code_pad(p->fonts.body_size) : 0);
-                int v0 = ui->dl.vtx_count;
-                cui__draw_text_line(ui, font, sz, tx, base - cui__font_ascent(ui, font, sz), col, btxt + s->off, s->len, bk == RT_BK_CODE);
-                if (synth_it) cui__shear_text(ui, v0, base);
-                if (s->mark.flags & RT_M_STRIKE) {
-                    cui_draw_rect(ui, (cui_rect){ sx, base - sz * 0.30f, s->w, th }, CUI_CORNERS(0), col);
-                }
-                if ((s->mark.flags & RT_M_UNDERLINE) || s->mark.link >= 0) {
-                    float ua = s->mark.link >= 0 && !(s->mark.flags & RT_M_UNDERLINE) ? 0.60f : 1.0f;
-                    cui_draw_rect(ui, (cui_rect){ sx, base + CUI_MAX(1.5f, sz * 0.14f), s->w, th }, CUI_CORNERS(0), cui_alpha(col, ua));
-                }
-            }
-
-            /* caret */
-            if (is_caret_line) {
-                float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
-                float a = (blink > 0.35f || p->caret_phase < 0.5) ? 1.0f : 0.0f;
-                float cx = x0;
-                if (ln->seg_count == 0) {
-                    if (vb->align == RT_AL_CENTER) cx = x0 + vb->content_w * 0.5f;
-                    else if (vb->align == RT_AL_RIGHT) cx = x0 + vb->content_w;
-                } else if (p->caret.off <= ln->byte_start) {
-                    cx = x0 + vb->segs[ln->seg_first].x;
-                } else {
-                    const rt_vseg *last = &vb->segs[ln->seg_first + ln->seg_count - 1];
-                    cx = x0 + last->x + last->w;
-                    for (int k = 0; k < ln->seg_count; k++) {
-                        const rt_vseg *s = &vb->segs[ln->seg_first + k];
-                        if (p->caret.off >= s->off && p->caret.off <= s->off + s->len) {
-                            cx = x0 + rt_seg_x_for_off(ui, &p->fonts, bk, vb->rtl, p->unshaped, btxt, s, p->caret.off);
-                            break;
-                        }
-                    }
-                }
-                float bsz = rt_block_font_size(&p->fonts, bk);
-                cui_font bf = rt_block_is_heading(bk) ? p->fonts.bold : (bk == RT_BK_CODE ? p->fonts.mono : p->fonts.reg);
-                float fh = cui__font_line_height(ui, bf, bsz);
-                float cy = ly + (ln->h - fh) * 0.5f;
-                float cl = roundf(cx * ui->scale) / ui->scale - 0.5f;
-                cui_draw_rect(ui, (cui_rect){ cl, cy, 1.75f, fh }, CUI_CORNERS(0.75f), cui_alpha(p->caret_c, a));
-            }
+            if (has_sel) rt_paint_line_sel(ui, p, vb, loc, x0, ly, slo, shi);
+            rt_paint_line_text(ui, p, vb, ln, x0, ly, r.y + vb->y0 + ln->rel_base_y - scroll_y);
+            if (is_caret_line) rt_paint_caret(ui, p, vb, ln, x0, ly);
         }
     }
 
@@ -2703,7 +2735,7 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
     ui->text_direction = saved_dir;
 #endif
 
-    /* 4. Vertical scrollbar */
+    /* vertical scrollbar */
     if (p->max_sy > 0.5 && p->bar_t > 0.01f) {
         float track_h = CUI_MAX(1.0f, r.h - 8.0f);
         float thumb_h = CUI_CLAMP(track_h * (r.h / (float)(r.h + p->max_sy)), 28.0f, track_h);
@@ -2714,7 +2746,7 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
                       cui_alpha(p->bar_c, p->bar_t * (p->bar_big ? 0.55f : 0.30f)));
     }
 
-    /* 5. Register scroll target for wheel events */
+    /* register scroll target for wheel events */
     {
         cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
         float s = ui->scale;
@@ -2772,7 +2804,7 @@ typedef struct {
     bool mutated, reveal;
     bool open_link_req;
     double max_sy;
-    float view_h;
+    float view_h, inner_w;
     bool over_vbar;
     cui_interact lr;
     /* pre-edit transaction state for rollback & deferred undo push */
@@ -2973,6 +3005,134 @@ static const char *rt_key_label(cui_ctx *ui, int mods, cui_key k) {
     return cui_shortcut_label(ui, c);
 }
 
+/* paragraph, headings, quote and code block, each shown in its own style */
+static void rt_tb_style_menu(rt_frame *F, bool dis) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    static const struct { const char *name; uint8_t kind; float ps; cui_font pf; } styles[] = {
+        { "Paragraph",  RT_BK_P,     13, CUI_FONT_BODY },
+        { "Heading 1",  RT_BK_H1,    19, CUI_FONT_MEDIUM },
+        { "Heading 2",  RT_BK_H2,    16, CUI_FONT_MEDIUM },
+        { "Heading 3",  RT_BK_H3,    14, CUI_FONT_MEDIUM },
+        { "Blockquote", RT_BK_QUOTE, 13, CUI_FONT_BODY },
+        { "Code block", RT_BK_CODE,  12, CUI_FONT_MONO },
+    };
+    uint8_t bk = rt_cur_block(st)->kind;
+    int cur_idx = 0;
+    for (int k = 0; k < CUI_COUNTOF(styles); k++) if (styles[k].kind == bk) { cur_idx = k; break; }
+    cui_id tid = cui_make_id(ui, "blk_trig"), pid = tid ^ 0xB10Cu;
+    cui_popup *pp = cui__popup_get(ui, pid, false);
+    bool open = pp && pp->open;
+    if (dis && open) { cui__popup_set(ui, pid, false); open = false; }
+    cui__tween(ui, &st->style_chev, open ? 1.0f : 0.0f, CUI__T_STATE);
+
+    cui_button_opts bo;
+    memset(&bo, 0, sizeof bo);
+    bo.variant = CUI_BUTTON_GHOST;
+    bo.size = CUI_SIZE_SM;
+    bo.disabled = dis;
+    bo.selected = open;
+    bo.tooltip = "Block style";
+    char lab[48];
+    snprintf(lab, sizeof lab, "%s  " CUI_ICON_CHEVRON_DOWN, styles[cur_idx].name);
+    bool clicked = cui_button_ex(ui, lab, &bo);
+    cui_id real_tid = ui->last_id;
+    ui->nodes[ui->last_node].h = CUI_PX(28);
+    if (clicked && !dis) cui__popup_set(ui, pid, !open);
+    if (cui__popup_begin(ui, pid, real_tid, CUI_PLACE_BOTTOM_START, 152, 5, 0, true)) {
+        for (int k = 0; k < CUI_COUNTOF(styles); k++) {
+            cui_menu_item_opts mo;
+            memset(&mo, 0, sizeof mo);
+            mo.checked = k == cur_idx;
+            mo.disabled = dis;
+            mo.font = styles[k].pf;
+            mo.text_size = styles[k].ps;
+            if (cui_menu_item_ex(ui, styles[k].name, &mo) && !dis) {
+                rt_begin_edit(F, 3);
+                if (rt_set_block_kind(st, styles[k].kind)) rt_commit(F);
+                ui->focus = F->body_id;
+            }
+        }
+        cui__popup_end(ui);
+    }
+}
+
+/* the theme's tones as swatches */
+static void rt_tb_color_menu(rt_frame *F, bool dis) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    rt_mark cur_m = rt_mark_at_caret(st);
+    cui_id cpid = cui_make_id(ui, "col_pop") ^ 0xC010u;
+    cui_popup *pp = cui__popup_get(ui, cpid, false);
+    bool open = pp && pp->open;
+    if (dis && open) { cui__popup_set(ui, cpid, false); open = false; }
+    if (rt_tb_icon_btn(ui, "color", CUI_ICON_PALETTE, open || cur_m.tone != 0, dis, "Text color", NULL)) {
+        cui__popup_set(ui, cpid, !open);
+    }
+    cui_id ctid = ui->last_id;
+    if (cui__popup_begin(ui, cpid, ctid, CUI_PLACE_BOTTOM_START, 0, 8, 0, false)) {
+        int grid = cui__node_new(ui, 0);
+        ui->nodes[grid].dir = CUI_GRID;
+        ui->nodes[grid].columns = 4;
+        ui->nodes[grid].gap = 6;
+        cui__open(ui, grid);
+        for (int k = 0; k < 8; k++) {
+            cui_id sid = cui__hash(&k, sizeof k, cpid);
+            cui_interact sr = cui__interact(ui, sid, CUI_IF_FOCUSABLE);
+            bool sel = cur_m.tone == k;
+            int sw = cui__leaf(ui, sid, CUI_PX(24), CUI_PX(24));
+            cui_node *sn = &ui->nodes[sw];
+            sn->bg = k == 0 ? CUI_C(ui, FOREGROUND) : cui__tone_color(ui, rt_palette[k]);
+            sn->radius = CUI_CORNERS(6);
+            if (sel) { sn->border = 2; sn->border_color = CUI_C(ui, SURFACE_RAISED); }
+            cui__mark_interactive(ui, sw, CUI_IF_FOCUSABLE);
+            if (sr.hovered && !dis) cui__set_cursor(ui, CUI_CURSOR_HAND);
+            if (sr.clicked && !dis) {
+                rt_begin_edit(F, 3);
+                if (rt_apply_tone(st, (uint8_t)k)) rt_commit(F);
+                cui__popup_set(ui, cpid, false);
+                ui->focus = F->body_id;
+            }
+        }
+        cui__close(ui);
+        cui__popup_end(ui);
+    }
+}
+
+/* left, center, right and justified */
+static void rt_tb_align_menu(rt_frame *F, bool dis) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    int al = CUI_CLAMP((int)rt_cur_block(st)->align, 0, 3);
+    cui_id apid = cui_make_id(ui, "al_pop") ^ 0xA119u;
+    cui_popup *ap = cui__popup_get(ui, apid, false);
+    bool open = ap && ap->open;
+    if (dis && open) { cui__popup_set(ui, apid, false); open = false; }
+    if (rt_tb_icon_btn(ui, "align", "", open || al != 0, dis, "Text alignment", NULL)) {
+        cui__popup_set(ui, apid, !open);
+    }
+    cui_id atid = ui->last_id;
+    cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + al, 16, CUI_C(ui, FOREGROUND));
+    if (cui__popup_begin(ui, apid, atid, CUI_PLACE_BOTTOM_START, 0, 4, 0, false)) {
+        int row = cui__node_new(ui, 0);
+        ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = 2;
+        cui__open(ui, row);
+        static const char *const anames[4] = { "Align left", "Align center", "Align right", "Justify" };
+        for (int k = 0; k < 4; k++) {
+            char aid[16];
+            snprintf(aid, sizeof aid, "al_%d", k);
+            if (rt_tb_icon_btn(ui, aid, "", k == al, dis, anames[k], NULL) && !dis) {
+                rt_begin_edit(F, 3); if (rt_set_block_align(st, (uint8_t)k)) rt_commit(F);
+                cui__popup_set(ui, apid, false);
+                ui->focus = F->body_id;
+            }
+            cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + k, 16, CUI_C(ui, FOREGROUND));
+        }
+        cui__close(ui);
+        cui__popup_end(ui);
+    }
+}
+
 static void rt_build_toolbar(rt_frame *F) {
     cui_ctx *ui = F->ui;
     rt_state *st = F->st;
@@ -2993,54 +3153,7 @@ static void rt_build_toolbar(rt_frame *F) {
     cui_push_id(ui, "#tb");
 
     /* 1. Block style dropdown */
-    {
-        static const struct { const char *name; uint8_t kind; float ps; cui_font pf; } styles[] = {
-            { "Paragraph",  RT_BK_P,     13, CUI_FONT_BODY },
-            { "Heading 1",  RT_BK_H1,    19, CUI_FONT_MEDIUM },
-            { "Heading 2",  RT_BK_H2,    16, CUI_FONT_MEDIUM },
-            { "Heading 3",  RT_BK_H3,    14, CUI_FONT_MEDIUM },
-            { "Blockquote", RT_BK_QUOTE, 13, CUI_FONT_BODY },
-            { "Code block", RT_BK_CODE,  12, CUI_FONT_MONO },
-        };
-        uint8_t bk = rt_cur_block(st)->kind;
-        int cur_idx = 0;
-        for (int k = 0; k < CUI_COUNTOF(styles); k++) if (styles[k].kind == bk) { cur_idx = k; break; }
-        cui_id tid = cui_make_id(ui, "blk_trig"), pid = tid ^ 0xB10Cu;
-        cui_popup *pp = cui__popup_get(ui, pid, false);
-        bool open = pp && pp->open;
-        if (dis && open) { cui__popup_set(ui, pid, false); open = false; }
-        cui__tween(ui, &st->style_chev, open ? 1.0f : 0.0f, CUI__T_STATE);
-
-        cui_button_opts bo;
-        memset(&bo, 0, sizeof bo);
-        bo.variant = CUI_BUTTON_GHOST;
-        bo.size = CUI_SIZE_SM;
-        bo.disabled = dis;
-        bo.selected = open;
-        bo.tooltip = "Block style";
-        char lab[48];
-        snprintf(lab, sizeof lab, "%s  " CUI_ICON_CHEVRON_DOWN, styles[cur_idx].name);
-        bool clicked = cui_button_ex(ui, lab, &bo);
-        cui_id real_tid = ui->last_id;
-        ui->nodes[ui->last_node].h = CUI_PX(28);
-        if (clicked && !dis) cui__popup_set(ui, pid, !open);
-        if (cui__popup_begin(ui, pid, real_tid, CUI_PLACE_BOTTOM_START, 152, 5, 0, true)) {
-            for (int k = 0; k < CUI_COUNTOF(styles); k++) {
-                cui_menu_item_opts mo;
-                memset(&mo, 0, sizeof mo);
-                mo.checked = k == cur_idx;
-                mo.disabled = dis;
-                mo.font = styles[k].pf;
-                mo.text_size = styles[k].ps;
-                if (cui_menu_item_ex(ui, styles[k].name, &mo) && !dis) {
-                    rt_begin_edit(F, 3);
-                    if (rt_set_block_kind(st, styles[k].kind)) rt_commit(F);
-                    ui->focus = F->body_id;
-                }
-            }
-            cui__popup_end(ui);
-        }
-    }
+    rt_tb_style_menu(F, dis);
 
     rt_tb_sep(ui);
 
@@ -3069,44 +3182,7 @@ static void rt_build_toolbar(rt_frame *F) {
     rt_tb_sep(ui);
 
     /* 3. Color swatch dropdown */
-    {
-        cur_m = rt_mark_at_caret(st);
-        cui_id cpid = cui_make_id(ui, "col_pop") ^ 0xC010u;
-        cui_popup *pp = cui__popup_get(ui, cpid, false);
-        bool open = pp && pp->open;
-        if (dis && open) { cui__popup_set(ui, cpid, false); open = false; }
-        if (rt_tb_icon_btn(ui, "color", CUI_ICON_PALETTE, open || cur_m.tone != 0, dis, "Text color", NULL)) {
-            cui__popup_set(ui, cpid, !open);
-        }
-        cui_id ctid = ui->last_id;
-        if (cui__popup_begin(ui, cpid, ctid, CUI_PLACE_BOTTOM_START, 0, 8, 0, false)) {
-            int grid = cui__node_new(ui, 0);
-            ui->nodes[grid].dir = CUI_GRID;
-            ui->nodes[grid].columns = 4;
-            ui->nodes[grid].gap = 6;
-            cui__open(ui, grid);
-            for (int k = 0; k < 8; k++) {
-                cui_id sid = cui__hash(&k, sizeof k, cpid);
-                cui_interact sr = cui__interact(ui, sid, CUI_IF_FOCUSABLE);
-                bool sel = cur_m.tone == k;
-                int sw = cui__leaf(ui, sid, CUI_PX(24), CUI_PX(24));
-                cui_node *sn = &ui->nodes[sw];
-                sn->bg = k == 0 ? CUI_C(ui, FOREGROUND) : cui__tone_color(ui, rt_palette[k]);
-                sn->radius = CUI_CORNERS(6);
-                if (sel) { sn->border = 2; sn->border_color = CUI_C(ui, SURFACE_RAISED); }
-                cui__mark_interactive(ui, sw, CUI_IF_FOCUSABLE);
-                if (sr.hovered && !dis) cui__set_cursor(ui, CUI_CURSOR_HAND);
-                if (sr.clicked && !dis) {
-                    rt_begin_edit(F, 3);
-                    if (rt_apply_tone(st, (uint8_t)k)) rt_commit(F);
-                    cui__popup_set(ui, cpid, false);
-                    ui->focus = F->body_id;
-                }
-            }
-            cui__close(ui);
-            cui__popup_end(ui);
-        }
-    }
+    rt_tb_color_menu(F, dis);
 
     /* 4. Link button (popover itself is built outside the toolbar so Ctrl+K works with no_toolbar) */
     {
@@ -3134,36 +3210,7 @@ static void rt_build_toolbar(rt_frame *F) {
     }
 
     /* 6. Alignment dropdown */
-    {
-        int al = CUI_CLAMP((int)rt_cur_block(st)->align, 0, 3);
-        cui_id apid = cui_make_id(ui, "al_pop") ^ 0xA119u;
-        cui_popup *ap = cui__popup_get(ui, apid, false);
-        bool open = ap && ap->open;
-        if (dis && open) { cui__popup_set(ui, apid, false); open = false; }
-        if (rt_tb_icon_btn(ui, "align", "", open || al != 0, dis, "Text alignment", NULL)) {
-            cui__popup_set(ui, apid, !open);
-        }
-        cui_id atid = ui->last_id;
-        cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + al, 16, CUI_C(ui, FOREGROUND));
-        if (cui__popup_begin(ui, apid, atid, CUI_PLACE_BOTTOM_START, 0, 4, 0, false)) {
-            int row = cui__node_new(ui, 0);
-            ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = 2;
-            cui__open(ui, row);
-            static const char *const anames[4] = { "Align left", "Align center", "Align right", "Justify" };
-            for (int k = 0; k < 4; k++) {
-                char aid[16];
-                snprintf(aid, sizeof aid, "al_%d", k);
-                if (rt_tb_icon_btn(ui, aid, "", k == al, dis, anames[k], NULL) && !dis) {
-                    rt_begin_edit(F, 3); if (rt_set_block_align(st, (uint8_t)k)) rt_commit(F);
-                    cui__popup_set(ui, apid, false);
-                    ui->focus = F->body_id;
-                }
-                cui__cv_glyph_on(ui, ui->last_node, CUI__CV_ALIGN_LEFT + k, 16, CUI_C(ui, FOREGROUND));
-            }
-            cui__close(ui);
-            cui__popup_end(ui);
-        }
-    }
+    rt_tb_align_menu(F, dis);
 
     rt_tb_sep(ui);
 
@@ -3198,18 +3245,11 @@ static void rt_build_toolbar(rt_frame *F) {
             st->drag_unit = 0;
             if (!st->source_mode) {
                 int n = (int)strlen(F->html);
-                uint64_t nh = rt_hash_bytes(F->html, n);
-                if (n != st->html_len || nh != st->html_hash) {
+                if (n != st->html_len || rt_hash_bytes(F->html, n) != st->html_hash) {
                     rt_clear_undo(ui, st);
                     st->doc_gen++;
                 }
-                rt_parse_html(ui, &st->doc, F->html, n);
-                st->caret = rt_pos_clamp(&st->doc, st->caret);
-                st->anchor = rt_pos_clamp(&st->doc, st->anchor);
-                st->has_active_mark = false;
-                st->html_len = n;
-                st->html_hash = nh;
-                rt_touch_doc(st);
+                rt_reload(ui, st, F->html, n);
                 F->mutated = true;
                 ui->focus = F->body_id;
             }
@@ -3549,6 +3589,220 @@ static void rt_ensure_stats(rt_doc *d) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Building the frame                                                       */
+/* ------------------------------------------------------------------------ */
+
+/* the app may have changed the buffer since the last frame: then it is a new document */
+static void rt_sync_buffer(rt_frame *F, int cur_len) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    uint64_t cur_hash = rt_hash_bytes(F->html, cur_len);
+    if (!st->synced || cur_len != st->html_len || cur_hash != st->html_hash) {
+        if (st->synced) {
+            rt_clear_undo(ui, st);
+            rt_clear_clip(ui, st);
+            st->doc_gen++;
+            cui_popup *lp = cui__popup_get(ui, F->link_pid, false);
+            if (lp && lp->open) { cui__popup_set(ui, F->link_pid, false); st->link_focus = false; }
+            if (st->src_dirty) { st->src_epoch++; st->src_dirty = false; }
+        }
+        rt_reload(ui, st, F->html, cur_len);
+        st->synced = true;
+    }
+}
+
+/* the HTML source view: the code editor on the same buffer */
+static void rt_build_source(rt_frame *F) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    char src_id[32];
+    snprintf(src_id, sizeof src_id, "html_src_%u", st->src_epoch);
+    cui_push_id(ui, F->id_str);
+    cui_code_editor_opts co;
+    memset(&co, 0, sizeof co);
+    co.lang = "html";
+    co.height = -1;
+    co.read_only = F->ro;
+    co.autofocus = st->src_autofocus;
+    st->src_autofocus = false;
+    co.placeholder = F->o->placeholder ? F->o->placeholder : "<p>Enter HTML...</p>";
+    cui_code_editor_result cr = cui_code_editor_ex(ui, src_id, F->html, F->cap, &co);
+    cui_pop_id(ui);
+    F->res->changed = cr.changed;
+    F->res->refused = cr.refused;
+    F->res->focused = cr.focused;
+    if (cr.changed) {
+        int n = (int)strlen(F->html);
+        st->src_dirty = true;
+        rt_clear_undo(ui, st);
+        rt_clear_clip(ui, st);
+        st->doc_gen++;
+        rt_reload(ui, st, F->html, n);
+    }
+}
+
+/* after input: scroll to the caret when an edit or a key moved it, and tell the IME where it is */
+static void rt_reveal_caret(rt_frame *F) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    /* reveal caret in scroll viewport */
+    if (F->reveal && st->lay.total_lines > 0) {
+        int cl = rt_line_for_pos(&st->doc, st->caret), cloc = 0;
+        int cbi = rt_block_for_line(&st->doc, cl, &cloc);
+        const rt_block *cB = &st->doc.blocks[cbi];
+        const rt_vline *ln = &cB->lines[cloc];
+        double ly = (double)cB->y0 + (double)ln->rel_y;
+        if (ly < st->sy + 12.0) st->sy = CUI_MAX(0.0, ly - 12.0);
+        else if (ly + (double)ln->h > st->sy + (double)F->view_h - 12.0)
+            st->sy = ly + (double)ln->h - (double)F->view_h + 12.0;
+    }
+    st->sy = CUI_CLAMP(st->sy, 0.0, F->max_sy);
+
+    /* IME position */
+    if (F->focused && ui->platform.set_text_input_rect && st->lay.total_lines > 0) {
+        int cl = rt_line_for_pos(&st->doc, st->caret), cloc = 0;
+        int cbi = rt_block_for_line(&st->doc, cl, &cloc);
+        const rt_block *cB = &st->doc.blocks[cbi];
+        const rt_vline *ln = &cB->lines[cloc];
+        float cx = F->br.x + rt_x_in_line(ui, st, cl, st->caret.off);
+        cui_rect cr = { cx, F->br.y + cB->y0 + ln->rel_y - (float)st->sy, 1.5f, ln->h };
+        ui->platform.set_text_input_rect(ui->platform.user, cr);
+    }
+}
+
+/* Copy the blocks in view into frame memory: the paint callback runs at the end of the frame, when the
+ * app may have changed the document again. */
+static void rt_snapshot_visible(const rt_frame *F, rt_paint_data *pd) {
+    cui_ctx *ui = F->ui;
+    const rt_state *st = F->st;
+    /* binary search first visible block, scan until past bottom margin */
+    double vis_top = st->sy - 8.0;
+    double vis_bot = st->sy + (double)F->view_h + 64.0;
+    int lo = 0, hi = st->doc.count;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if ((double)st->doc.blocks[mid].y1 < vis_top) lo = mid + 1; else hi = mid;
+    }
+    int vis_first = lo;
+    int vis_last = vis_first;
+    while (vis_last < st->doc.count && (double)st->doc.blocks[vis_last].y0 <= vis_bot) vis_last++;
+    if (vis_first == vis_last && st->doc.count > 0) {
+        vis_first = CUI_CLAMP(vis_first, 0, st->doc.count - 1);
+        vis_last = vis_first + 1;
+    }
+    int vis_count = vis_last - vis_first;
+    pd->vis_count = vis_count;
+    pd->vis = cui__frame_alloc(ui, (size_t)CUI_MAX(1, vis_count) * sizeof(rt_paint_blk));
+    for (int vi = 0; vi < vis_count; vi++) {
+        int bi = vis_first + vi;
+        const rt_block *B = &st->doc.blocks[bi];
+        rt_paint_blk *pb = &pd->vis[vi];
+        pb->blk_idx = bi;
+        pb->kind = B->kind;
+        pb->align = B->align;
+        pb->rtl = B->rtl;
+        pb->ol_num = B->ol_num;
+        pb->y0 = B->y0;
+        pb->y1 = B->y1;
+        pb->x_left = B->x_left;
+        pb->content_w = B->content_w;
+        pb->len = B->len;
+        pb->text = B->len > 0 ? cui__frame_strdup(ui, B->text, B->len) : "";
+        pb->line_count = B->line_count;
+        if (B->line_count > 0) {
+            rt_vline *lc = cui__frame_alloc(ui, (size_t)B->line_count * sizeof(rt_vline));
+            memcpy(lc, B->lines, (size_t)B->line_count * sizeof(rt_vline));
+            pb->lines = lc;
+        } else pb->lines = NULL;
+        pb->seg_count = B->seg_count;
+        if (B->seg_count > 0) {
+            rt_vseg *sc = cui__frame_alloc(ui, (size_t)B->seg_count * sizeof(rt_vseg));
+            memcpy(sc, B->segs, (size_t)B->seg_count * sizeof(rt_vseg));
+            pb->segs = sc;
+        } else pb->segs = NULL;
+    }
+}
+
+static void rt_body_colors(cui_ctx *ui, rt_paint_data *pd) {
+    bool dark = ui->mode == CUI_THEME_DARK;
+    cui_color fg = CUI_C(ui, FOREGROUND);
+    cui_color acc = ui->accent == CUI_ACCENT_NEUTRAL ? cui_oklch(0.6f, 0.13f, 250, 1) : CUI_C(ui, ACCENT);
+    pd->fg = fg;
+    pd->fg2 = CUI_C(ui, TEXT_SECONDARY);
+    pd->link_c = cui_mix(CUI_C(ui, ACCENT_STRONG), fg, ui->accent == CUI_ACCENT_NEUTRAL ? 1.0f : 0.0f);
+    pd->code_bg = CUI_C(ui, ACTIVE);
+    pd->code_block_bg = dark ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.45f) : CUI_C(ui, SURFACE_MUTED);
+    pd->quote_rail = cui_mix(CUI_C(ui, BORDER), CUI_C(ui, BORDER_STRONG), 0.55f);
+    pd->rule_c = CUI_C(ui, BORDER);
+    pd->sel_c = cui_alpha(acc, pd->focused ? (dark ? 0.30f : 0.24f) : (dark ? 0.14f : 0.10f));
+    pd->caret_c = ui->accent == CUI_ACCENT_NEUTRAL ? fg : CUI_C(ui, ACCENT);
+    pd->muted_c = CUI_C(ui, TEXT_MUTED);
+    pd->bar_c = ui->accent == CUI_ACCENT_NEUTRAL ? fg : CUI_C(ui, ACCENT);
+    pd->border_c = CUI_C(ui, BORDER);
+}
+
+/* the visual view: lay out what input changed, then one node that paints the blocks in view */
+static void rt_build_body(rt_frame *F) {
+    cui_ctx *ui = F->ui;
+    rt_state *st = F->st;
+    /* reconcile only dirty blocks after input/toolbar mutations or mode switch */
+    if (F->mutated || !st->lay.valid) {
+        if (!F->known) ui->animating = true;
+        rt_ensure_layout(ui, st, &F->fonts, F->inner_w, !F->ro);
+        F->max_sy = CUI_MAX(0.0, (double)st->lay.total_h - (double)F->view_h);
+    }
+    rt_reveal_caret(F);
+    if (F->focused) cui__wakeup_after(ui, 0.53f);
+
+    /* build body node + snapshot ONLY the visible blocks into frame memory */
+    int body = cui__node_new(ui, F->body_id);
+    cui_node *bdn = &ui->nodes[body];
+    bdn->w = CUI_FILL; bdn->h = CUI_FILL;
+    cui__mark_interactive(ui, body, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
+
+    rt_paint_data *pd = CUI_PAINT_DATA(ui, rt_paint_data);
+    memset(pd, 0, sizeof *pd);
+    pd->body_id = F->body_id;
+    pd->scroll_id = F->scroll_id;
+    pd->fonts = st->lay.fonts;
+    pd->content_w = st->lay.inner_w;
+    pd->unshaped = st->lay.unshaped;
+
+    rt_snapshot_visible(F, pd);
+    pd->focused = F->focused;
+    pd->ro = F->ro;
+    pd->empty = st->doc.count == 1 && st->doc.blocks[0].kind == RT_BK_P && st->doc.blocks[0].len == 0;
+    pd->placeholder = F->o->placeholder;
+    pd->caret = st->caret;
+    pd->anchor = st->anchor;
+    pd->caret_blk = -1;
+    pd->caret_loc = -1;
+    if (F->focused && !F->ro && rt_pos_cmp(st->caret, st->anchor) == 0 && st->lay.total_lines > 0) {
+        int cl = rt_line_for_pos(&st->doc, st->caret);
+        pd->caret_blk = rt_block_for_line(&st->doc, cl, &pd->caret_loc);
+    }
+    pd->sy = st->sy;
+    pd->max_sy = F->max_sy;
+    pd->view_h = F->view_h;
+    pd->caret_phase = ui->time - ui->caret_time;
+
+    rt_body_colors(ui, pd);
+
+    bool recent = st->last_activity > 0 && ui->time - st->last_activity < 0.9;
+    bool vb = F->over_vbar && (F->lr.hovered || st->bar_drag);
+    bool show_bar = recent || vb || st->bar_drag || (F->lr.hovered && F->max_sy > 0.5);
+    if (recent) cui__wakeup_after(ui, (float)(0.9 - (ui->time - st->last_activity)) + 0.01f);
+    cui__tween(ui, &st->bar_t, show_bar ? 1.0f : 0.0f, show_bar ? 0.12f : 0.3f);
+    pd->bar_t = st->bar_t;
+    pd->bar_big = vb || st->bar_drag;
+
+    bdn->paint = rt_paint_body;
+    bdn->paint_data = pd;
+
+    F->res->focused = (ui->focus == F->body_id);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Public entry point                                                       */
 /* ------------------------------------------------------------------------ */
 
@@ -3591,28 +3845,7 @@ cui_rich_editor_result cui_rich_editor_ex(cui_ctx *ui, const char *id_str, char 
         st->source_mode = false;
     }
 
-    /* sync from external HTML buffer if changed */
-    uint64_t cur_hash = rt_hash_bytes(html, cur_len);
-    if (!st->synced || cur_len != st->html_len || cur_hash != st->html_hash) {
-        if (st->synced) {
-            rt_clear_undo(ui, st);
-            rt_clear_clip(ui, st);
-            st->doc_gen++;
-            cui_popup *lp = cui__popup_get(ui, F.link_pid, false);
-            if (lp && lp->open) { cui__popup_set(ui, F.link_pid, false); st->link_focus = false; }
-            if (st->src_dirty) { st->src_epoch++; st->src_dirty = false; }
-        }
-        rt_parse_html(ui, &st->doc, html, cur_len);
-        st->caret = rt_pos_clamp(&st->doc, st->caret);
-        st->anchor = rt_pos_clamp(&st->doc, st->anchor);
-        st->ed.cursor = st->ed.anchor = st->ed.last_cursor = rt_pos_to_flat(&st->doc, st->caret);
-        st->drag_unit = 0;
-        st->html_len = cur_len;
-        st->html_hash = cur_hash;
-        st->synced = true;
-        st->has_active_mark = false;
-        rt_touch_doc(st);
-    }
+    rt_sync_buffer(&F, cur_len);
 
     F.fonts.reg = o->font_regular > 0 ? o->font_regular : CUI_FONT_BODY;
     F.fonts.bold = o->font_bold > 0 ? o->font_bold : CUI_FONT_MEDIUM;
@@ -3629,12 +3862,11 @@ cui_rich_editor_result cui_rich_editor_ex(cui_ctx *ui, const char *id_str, char 
         if (!st->source_mode) ui->animating = true;
     }
     F.view_h = CUI_MAX(40.0f, F.br.h);
-    float inner_w = F.br.w - 2 * RT_PAD_X - RT_BAR_W;
-    bool want_unshaped = !F.ro;
+    F.inner_w = F.br.w - 2 * RT_PAD_X - RT_BAR_W;
 
     /* ensure cached layout before input (O(1) on idle frames) */
     if (!st->source_mode) {
-        rt_ensure_layout(ui, st, &F.fonts, inner_w, want_unshaped);
+        rt_ensure_layout(ui, st, &F.fonts, F.inner_w, !F.ro);
         F.max_sy = CUI_MAX(0.0, (double)st->lay.total_h - (double)F.view_h);
         st->sy = CUI_CLAMP(st->sy, 0.0, F.max_sy);
 
@@ -3645,7 +3877,6 @@ cui_rich_editor_result cui_rich_editor_ex(cui_ctx *ui, const char *id_str, char 
     }
 
     /* build outer container */
-    bool dark = ui->mode == CUI_THEME_DARK;
     int outer = cui__node_new(ui, F.id);
     cui_node *on = &ui->nodes[outer];
     on->dir = CUI_COLUMN;
@@ -3664,175 +3895,9 @@ cui_rich_editor_result cui_rich_editor_ex(cui_ctx *ui, const char *id_str, char 
     rt_build_link_popover(&F);
 
     if (st->source_mode) {
-        char src_id[32];
-        snprintf(src_id, sizeof src_id, "html_src_%u", st->src_epoch);
-        cui_push_id(ui, id_str);
-        cui_code_editor_opts co;
-        memset(&co, 0, sizeof co);
-        co.lang = "html";
-        co.height = -1;
-        co.read_only = F.ro;
-        co.autofocus = st->src_autofocus;
-        st->src_autofocus = false;
-        co.placeholder = o->placeholder ? o->placeholder : "<p>Enter HTML...</p>";
-        cui_code_editor_result cr = cui_code_editor_ex(ui, src_id, html, cap, &co);
-        cui_pop_id(ui);
-        res.changed = cr.changed;
-        res.refused = cr.refused;
-        res.focused = cr.focused;
-        if (cr.changed) {
-            int n = (int)strlen(html);
-            st->src_dirty = true;
-            rt_clear_undo(ui, st);
-            rt_clear_clip(ui, st);
-            st->doc_gen++;
-            rt_parse_html(ui, &st->doc, html, n);
-            st->caret = rt_pos_clamp(&st->doc, st->caret);
-            st->anchor = rt_pos_clamp(&st->doc, st->anchor);
-            st->ed.cursor = st->ed.anchor = st->ed.last_cursor = rt_pos_to_flat(&st->doc, st->caret);
-            st->drag_unit = 0;
-            st->has_active_mark = false;
-            st->html_len = n;
-            st->html_hash = rt_hash_bytes(html, n);
-            rt_touch_doc(st);
-        }
+        rt_build_source(&F);
     } else {
-        /* reconcile only dirty blocks after input/toolbar mutations or mode switch */
-        if (F.mutated || !st->lay.valid) {
-            if (!F.known) ui->animating = true;
-            rt_ensure_layout(ui, st, &F.fonts, inner_w, want_unshaped);
-            F.max_sy = CUI_MAX(0.0, (double)st->lay.total_h - (double)F.view_h);
-        }
-        /* reveal caret in scroll viewport */
-        if (F.reveal && st->lay.total_lines > 0) {
-            int cl = rt_line_for_pos(&st->doc, st->caret), cloc = 0;
-            int cbi = rt_block_for_line(&st->doc, cl, &cloc);
-            const rt_block *cB = &st->doc.blocks[cbi];
-            const rt_vline *ln = &cB->lines[cloc];
-            double ly = (double)cB->y0 + (double)ln->rel_y;
-            if (ly < st->sy + 12.0) st->sy = CUI_MAX(0.0, ly - 12.0);
-            else if (ly + (double)ln->h > st->sy + (double)F.view_h - 12.0)
-                st->sy = ly + (double)ln->h - (double)F.view_h + 12.0;
-        }
-        st->sy = CUI_CLAMP(st->sy, 0.0, F.max_sy);
-
-        /* IME position */
-        if (F.focused && ui->platform.set_text_input_rect && st->lay.total_lines > 0) {
-            int cl = rt_line_for_pos(&st->doc, st->caret), cloc = 0;
-            int cbi = rt_block_for_line(&st->doc, cl, &cloc);
-            const rt_block *cB = &st->doc.blocks[cbi];
-            const rt_vline *ln = &cB->lines[cloc];
-            float cx = F.br.x + rt_x_in_line(ui, st, cl, st->caret.off);
-            cui_rect cr = { cx, F.br.y + cB->y0 + ln->rel_y - (float)st->sy, 1.5f, ln->h };
-            ui->platform.set_text_input_rect(ui->platform.user, cr);
-        }
-        if (F.focused) cui__wakeup_after(ui, 0.53f);
-
-        /* build body node + snapshot ONLY the visible blocks into frame memory */
-        int body = cui__node_new(ui, F.body_id);
-        cui_node *bdn = &ui->nodes[body];
-        bdn->w = CUI_FILL; bdn->h = CUI_FILL;
-        cui__mark_interactive(ui, body, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
-
-        rt_paint_data *pd = CUI_PAINT_DATA(ui, rt_paint_data);
-        memset(pd, 0, sizeof *pd);
-        pd->body_id = F.body_id;
-        pd->scroll_id = F.scroll_id;
-        pd->fonts = st->lay.fonts;
-        pd->content_w = st->lay.inner_w;
-        pd->unshaped = st->lay.unshaped;
-
-        /* binary search first visible block, scan until past bottom margin */
-        double vis_top = st->sy - 8.0;
-        double vis_bot = st->sy + (double)F.view_h + 64.0;
-        int lo = 0, hi = st->doc.count;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            if ((double)st->doc.blocks[mid].y1 < vis_top) lo = mid + 1; else hi = mid;
-        }
-        int vis_first = lo;
-        int vis_last = vis_first;
-        while (vis_last < st->doc.count && (double)st->doc.blocks[vis_last].y0 <= vis_bot) vis_last++;
-        if (vis_first == vis_last && st->doc.count > 0) {
-            vis_first = CUI_CLAMP(vis_first, 0, st->doc.count - 1);
-            vis_last = vis_first + 1;
-        }
-        int vis_count = vis_last - vis_first;
-        pd->vis_count = vis_count;
-        pd->vis = cui__frame_alloc(ui, (size_t)CUI_MAX(1, vis_count) * sizeof(rt_paint_blk));
-        for (int vi = 0; vi < vis_count; vi++) {
-            int bi = vis_first + vi;
-            const rt_block *B = &st->doc.blocks[bi];
-            rt_paint_blk *pb = &pd->vis[vi];
-            pb->blk_idx = bi;
-            pb->kind = B->kind;
-            pb->align = B->align;
-            pb->rtl = B->rtl;
-            pb->ol_num = B->ol_num;
-            pb->y0 = B->y0;
-            pb->y1 = B->y1;
-            pb->x_left = B->x_left;
-            pb->content_w = B->content_w;
-            pb->len = B->len;
-            pb->text = B->len > 0 ? cui__frame_strdup(ui, B->text, B->len) : "";
-            pb->line_count = B->line_count;
-            if (B->line_count > 0) {
-                rt_vline *lc = cui__frame_alloc(ui, (size_t)B->line_count * sizeof(rt_vline));
-                memcpy(lc, B->lines, (size_t)B->line_count * sizeof(rt_vline));
-                pb->lines = lc;
-            } else pb->lines = NULL;
-            pb->seg_count = B->seg_count;
-            if (B->seg_count > 0) {
-                rt_vseg *sc = cui__frame_alloc(ui, (size_t)B->seg_count * sizeof(rt_vseg));
-                memcpy(sc, B->segs, (size_t)B->seg_count * sizeof(rt_vseg));
-                pb->segs = sc;
-            } else pb->segs = NULL;
-        }
-
-        pd->focused = F.focused;
-        pd->ro = F.ro;
-        pd->empty = st->doc.count == 1 && st->doc.blocks[0].kind == RT_BK_P && st->doc.blocks[0].len == 0;
-        pd->placeholder = o->placeholder;
-        pd->caret = st->caret;
-        pd->anchor = st->anchor;
-        pd->caret_blk = -1;
-        pd->caret_loc = -1;
-        if (F.focused && !F.ro && rt_pos_cmp(st->caret, st->anchor) == 0 && st->lay.total_lines > 0) {
-            int cl = rt_line_for_pos(&st->doc, st->caret);
-            pd->caret_blk = rt_block_for_line(&st->doc, cl, &pd->caret_loc);
-        }
-        pd->sy = st->sy;
-        pd->max_sy = F.max_sy;
-        pd->view_h = F.view_h;
-        pd->caret_phase = ui->time - ui->caret_time;
-
-        cui_color fg = CUI_C(ui, FOREGROUND);
-        cui_color acc = ui->accent == CUI_ACCENT_NEUTRAL ? cui_oklch(0.6f, 0.13f, 250, 1) : CUI_C(ui, ACCENT);
-        pd->fg = fg;
-        pd->fg2 = CUI_C(ui, TEXT_SECONDARY);
-        pd->link_c = cui_mix(CUI_C(ui, ACCENT_STRONG), fg, ui->accent == CUI_ACCENT_NEUTRAL ? 1.0f : 0.0f);
-        pd->code_bg = CUI_C(ui, ACTIVE);
-        pd->code_block_bg = dark ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.45f) : CUI_C(ui, SURFACE_MUTED);
-        pd->quote_rail = cui_mix(CUI_C(ui, BORDER), CUI_C(ui, BORDER_STRONG), 0.55f);
-        pd->rule_c = CUI_C(ui, BORDER);
-        pd->sel_c = cui_alpha(acc, F.focused ? (dark ? 0.30f : 0.24f) : (dark ? 0.14f : 0.10f));
-        pd->caret_c = ui->accent == CUI_ACCENT_NEUTRAL ? fg : CUI_C(ui, ACCENT);
-        pd->muted_c = CUI_C(ui, TEXT_MUTED);
-        pd->bar_c = ui->accent == CUI_ACCENT_NEUTRAL ? fg : CUI_C(ui, ACCENT);
-        pd->border_c = CUI_C(ui, BORDER);
-
-        bool recent = st->last_activity > 0 && ui->time - st->last_activity < 0.9;
-        bool vb = F.over_vbar && (F.lr.hovered || st->bar_drag);
-        bool show_bar = recent || vb || st->bar_drag || (F.lr.hovered && F.max_sy > 0.5);
-        if (recent) cui__wakeup_after(ui, (float)(0.9 - (ui->time - st->last_activity)) + 0.01f);
-        cui__tween(ui, &st->bar_t, show_bar ? 1.0f : 0.0f, show_bar ? 0.12f : 0.3f);
-        pd->bar_t = st->bar_t;
-        pd->bar_big = vb || st->bar_drag;
-
-        bdn->paint = rt_paint_body;
-        bdn->paint_data = pd;
-
-        res.focused = (ui->focus == F.body_id);
+        rt_build_body(&F);
     }
 
     if (!res.focused && ui->focus != 0) {
