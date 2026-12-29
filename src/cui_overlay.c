@@ -1836,7 +1836,10 @@ int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *cmds, int co
     cui_id id = cui_make_id(ui, "#command-palette");
     cui__palette_state *st = cui_state(ui, id, sizeof *st);
     bool is_open = open && *open;
-    if (is_open && !st->was_open) { st->query[0] = 0; st->highlight = 0; }
+    if (is_open && !st->was_open) {
+        st->query[0] = 0; st->highlight = 0;
+        if (ui->pb_depth == 0) cui__close_all_popups(ui);   /* an open menu would take the same keys; one that holds the palette stays */
+    }
     st->was_open = is_open;
     if (is_open) cui__spring(ui, &st->t, 1.0f, CUI__SPRING_ENTER);
     else cui__spring(ui, &st->t, 0.0f, CUI__SPRING_EXIT);
