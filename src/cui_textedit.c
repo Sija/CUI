@@ -587,12 +587,26 @@ static int cui__edit_char_step(const cui__edit_frame *c, bool back) {
     return back ? cui__utf8_prev(c->buf, c->e->cursor) : cui__utf8_next(c->buf, c->len, c->e->cursor);
 }
 
+/* the start or the end of the line, as shown, that pos is on; a field of one line has only the ends of its text */
+static int cui__edit_line_edge(const cui__edit_frame *c, int pos, bool back) {
+    if (!c->multiline) return back ? 0 : c->len;
+    const cui_text_layout_line *lines = c->lines;
+    int ln = cui__line_of(c->lines, c->nlines, pos);
+    if (back) return lines[ln].start;
+    int end = lines[ln].end;
+    /* A soft break the next line starts at belongs to that line: stop before it, after a
+     * space where words wrap, or before the last character where masked text breaks. */
+    if (ln < c->nlines - 1 && end == lines[ln + 1].start && end > lines[ln].start && (c->password || c->buf[end - 1] == ' '))
+        end = cui__utf8_prev(c->buf, end);
+    return end;
+}
+
 /* one Left or Right press; `back` is toward the start of the text */
 static void cui__edit_arrow(cui__edit_frame *c, bool back, int s0, int s1) {
     cui_edit_state *e = c->e;
-    if (!c->shift && s1 > s0 && !c->word_mod) { e->cursor = e->anchor = back ? s0 : s1; c->moved = true; return; }
+    if (!c->shift && s1 > s0 && !c->word_mod && !c->line_mod) { e->cursor = e->anchor = back ? s0 : s1; c->moved = true; return; }
     int to;
-    if (c->line_mod) to = back ? 0 : c->len;
+    if (c->line_mod) to = cui__edit_line_edge(c, c->shift ? e->cursor : back ? s0 : s1, back);
     else if (c->word_mod) to = back ? cui__word_left(c->buf, e->cursor) : cui__word_right(c->buf, c->len, e->cursor);
     else to = cui__edit_char_step(c, back);
     cui__edit_move(c, to);
@@ -633,22 +647,8 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
         }
         e->preferred_x = x;
     }
-    if (cui_key_pressed(ui, CUI_KEY_HOME)) {
-        if (c->multiline && !c->prim) { int ln = cui__line_of(c->lines, c->nlines, e->cursor); cui__edit_move(c, c->lines[ln].start); }
-        else cui__edit_move(c, 0);
-    }
-    if (cui_key_pressed(ui, CUI_KEY_END)) {
-        if (c->multiline && !c->prim) {
-            cui_text_layout_line *lines = c->lines;
-            int ln = cui__line_of(lines, c->nlines, e->cursor);
-            int end = lines[ln].end;
-            /* A soft break the next line starts at belongs to that line: stop before it, after a
-             * space where words wrap, or before the last character where masked text breaks. */
-            if (ln < c->nlines - 1 && end == lines[ln + 1].start && end > lines[ln].start && (c->password || buf[end - 1] == ' '))
-                end = cui__utf8_prev(buf, end);
-            cui__edit_move(c, end);
-        } else cui__edit_move(c, len);
-    }
+    if (cui_key_pressed(ui, CUI_KEY_HOME)) cui__edit_move(c, c->prim ? 0 : cui__edit_line_edge(c, e->cursor, true));
+    if (cui_key_pressed(ui, CUI_KEY_END)) cui__edit_move(c, c->prim ? len : cui__edit_line_edge(c, e->cursor, false));
     if (c->prim && cui_key_pressed(ui, CUI_KEY_A)) { e->anchor = 0; e->cursor = len; c->moved = true; }
 }
 

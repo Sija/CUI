@@ -1300,6 +1300,54 @@ static void test_password_text_area(void) {
     cui_destroy(ui);
 }
 
+#if defined(__APPLE__)
+/** Command with Left and Right goes to the ends of the line, as Home and End do. */
+static void test_text_area_command_arrows(void) {
+    printf("text area: Command+Left and Command+Right stay on the line\n");
+    cui_ctx *ui = new_ctx();
+    password_area_ctx p = { "one\ntwo\nsix", false, 0 };
+    run(ui, build_password_area, &p, 2);
+    cui_rect r = rect_of(ui, p.id);
+    click_at(ui, build_password_area, &p, r.x + 14, r.y + 14);
+    key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+    key(ui, build_password_area, &p, CUI_KEY_RIGHT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "2");
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "1");
+    CHECK(strcmp(p.text, "one\n1two2\nsix") == 0);
+    /* Shift selects up to there, and without it a selection collapses to the end of its line */
+    key(ui, build_password_area, &p, CUI_KEY_RIGHT, CUI_MOD_SUPER | CUI_MOD_SHIFT);
+    type(ui, build_password_area, &p, "3");
+    CHECK(strcmp(p.text, "one\n13\nsix") == 0);
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SHIFT);
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "0");
+    CHECK(strcmp(p.text, "one\n013\nsix") == 0);
+    cui_destroy(ui);
+
+    /* a line that wraps ends where it does on screen */
+    int at[2][2];
+    for (int command = 0; command < 2; command++) {
+        ui = new_ctx();
+        cui_set_viewport(ui, 320, 100, 1);
+        password_area_ctx w = { "several short words that do not fit on a line of this text area at all", false, 0 };
+        run(ui, build_password_area, &w, 2);
+        r = rect_of(ui, w.id);
+        click_at(ui, build_password_area, &w, r.x + 14, r.y + 14);
+        key(ui, build_password_area, &w, CUI_KEY_DOWN, 0);
+        key(ui, build_password_area, &w, command ? CUI_KEY_RIGHT : CUI_KEY_END, command ? CUI_MOD_SUPER : 0);
+        type(ui, build_password_area, &w, "X");
+        at[command][1] = (int)strcspn(w.text, "X");
+        key(ui, build_password_area, &w, command ? CUI_KEY_LEFT : CUI_KEY_HOME, command ? CUI_MOD_SUPER : 0);
+        type(ui, build_password_area, &w, "Y");
+        at[command][0] = (int)strcspn(w.text, "Y");
+        CHECK(at[command][0] > 0);
+        cui_destroy(ui);
+    }
+    CHECK(at[0][0] == at[1][0] && at[0][1] == at[1][1]);
+}
+#endif
+
 typedef struct { char text[512]; cui_id id; } long_password_ctx;
 
 /** Draw a single-line password field for text longer than one measuring buffer. */
@@ -21756,6 +21804,9 @@ int main(void) {
     test_disabled_password_reveal();
     test_input_badge();
     test_password_text_area();
+#if defined(__APPLE__)
+    test_text_area_command_arrows();
+#endif
     test_long_password_positions();
     test_empty_field_caret();
     test_textarea_and_clear();
