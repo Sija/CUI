@@ -38,6 +38,7 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open) {
         nav->keyboard = false;
         nav->reveal = false;
         nav->reveal_frame = 0;
+        p->open_in_frame = true;
     }
     p->open = open;
 }
@@ -93,7 +94,7 @@ bool cui_popover_is_open(cui_ctx *ui, const char *id) {
 bool cui_popup_is_open(cui_ctx *ui) {
     for (int i = 0; i < ui->popup_count; i++) {
         const cui_popup *p = &ui->popups[i];
-        if (!p->passive && (p->open || (ui->in_frame && p->open_prev))) return true;
+        if (!p->passive && (p->open || (ui->in_frame && p->open_in_frame))) return true;
     }
     return false;
 }

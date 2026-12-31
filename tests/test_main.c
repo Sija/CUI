@@ -5056,6 +5056,22 @@ static void test_open_queries(void) {
     }
 }
 
+/** A popover that one frame's keys open and close was open in that frame. */
+static void test_open_query_within_frame(void) {
+    printf("popups: the query counts one that opens and closes in the same frame\n");
+    cui_ctx *ui = new_ctx();
+    open_query_case c = { .kind = OPEN_POPOVER };
+    run(ui, build_open_query, &c, 2);
+    key(ui, build_open_query, &c, CUI_KEY_TAB, 0);
+    cui_input_key(ui, CUI_KEY_SPACE, true, 0);
+    cui_input_key(ui, CUI_KEY_ESCAPE, true, 0);
+    run(ui, build_open_query, &c, 1);
+    CHECK(!c.before && c.after && !cui_popup_is_open(ui));
+    run(ui, build_open_query, &c, 1);
+    CHECK(!c.before && !c.after);
+    cui_destroy(ui);
+}
+
 typedef struct { bool open; int selected; char query[1100]; char after[1100]; char trace[1100 + 5]; } palette_query_case;   /* trace: "Open " and the query */
 
 /** Read the query first, then offer a command built from it, as an app adding "Open <query>" does. */
@@ -21921,6 +21937,7 @@ int main(void) {
     test_palette_close();
     test_palette_over_menu();
     test_open_queries();
+    test_open_query_within_frame();
     test_palette_query();
     test_confirm_popover_keyboard();
     test_checklist();

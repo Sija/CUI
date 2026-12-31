@@ -243,7 +243,7 @@ bool behind = cui_popup_is_open(ui) || cui_modal_is_open(ui);
 if (!behind && !cui_wants_keyboard(ui) && cui_key_pressed(ui, CUI_KEY_DELETE)) delete_selected();
 ```
 
-Both still say so in the frame that closes it, so the Enter that chose a menu item does not also run a shortcut. Tooltips and hover cards do not count.
+Both still say so in the frame that closes it, so the Enter that chose a menu item does not also run a shortcut. Tooltips and hover cards do not count. A dialog counts from the first time it is built with its `open` set: a shortcut that is checked above it in the frame should ask that flag too.
 
 To move the cursor into a field from a shortcut, such as `/` for search, pass the field's id to `cui_focus_id`. Any focusable control takes the focus when it is next built, in this frame or a later one, and `cui_focus_id(ui, 0)` clears the focus:
 
