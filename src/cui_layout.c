@@ -1097,12 +1097,12 @@ static void cui__add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags) {
     h->id = id; h->rect = r; h->flags = flags; h->layer = ui->current_layer; h->order = ui->hit_count;
 }
 
-/** Map a rectangle to the same logical coordinates used for hit testing. */
+/** Map a rectangle to the same logical coordinates used for hit testing: where it is drawn, less what it is lifted. */
 cui_rect cui__xform_rect(cui_ctx *ui, cui_rect r) {
     cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
-    if (x.scale == 1 && x.ox == 0 && x.oy == 0) return r;
+    if (x.scale == 1 && x.ox == 0 && x.oy == 0 && x.lift == 0) return r;
     float s = ui->scale;
-    cui_rect o = { (r.x * s * x.scale + x.ox) / s, (r.y * s * x.scale + x.oy) / s, r.w * x.scale, r.h * x.scale };
+    cui_rect o = { (r.x * s * x.scale + x.ox) / s, (r.y * s * x.scale + x.oy + x.lift) / s, r.w * x.scale, r.h * x.scale };
     return o;
 }
 
@@ -1273,6 +1273,7 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame 
         if ((vis.w <= 0 || vis.h <= 0) && !(r.w == 0 || r.h == 0)) return;
     }
     bool xf = n->opacity < 0.999f || n->scale != 1.0f || n->tx != 0 || n->ty != 0;
+    if (n->lift != 0) cui__push_lift(ui, n->lift);
     if (xf) cui__push_xform(ui, n->scale, r.x + r.w * 0.5f, r.y + r.h * 0.5f, n->opacity, n->tx, n->ty);
     if (n->flags & (CUI_NF_INTERACTIVE | CUI_NF_BLOCKER | CUI_NF_HIT_OPAQUE | CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y | CUI_HIT_SWIPE)) {
         cui_rect hr = (n->flags & CUI_NF_BLOCKER) ? r : cui__rect_intersect(cui__xform_rect(ui, r), clip);
@@ -1282,7 +1283,7 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame 
     /* a clipping box draws its outline over its children, so a header or a
      * row background inside it never hides the edge */
     bool border_after = (n->flags & CUI_NF_CLIP) && n->border > 0 && n->border_color.a;
-    if (n->scale != 1.0f || n->tx != 0 || n->ty != 0) frame = NULL;   /* its rectangle is not where this one is drawn */
+    if (n->scale != 1.0f || n->tx != 0 || n->ty != 0 || n->lift != 0) frame = NULL;   /* its rectangle is not where this one is drawn */
     bool rounded = n->radius.tl > 0 || n->radius.tr > 0 || n->radius.br > 0 || n->radius.bl > 0;
     if (frame && n->bg.a && !rounded && !(n->border > 0 && n->border_color.a)) cui__fill_in_frame(ui, frame, r, n->bg);
     else if (border_after) { if (n->bg.a) cui_draw_rect(ui, r, n->radius, n->bg); }
@@ -1342,6 +1343,7 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame 
     if (n->paint && (n->flags & CUI_NF_PAINT_AFTER)) n->paint(ui, n, n->paint_data);
     if (n->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) cui__paint_scrollbars(ui, n, clip);
     if (xf) cui__pop_xform(ui);
+    if (n->lift != 0) cui__pop_xform(ui);
 }
 
 void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags) { cui__add_hit(ui, id, r, flags); }

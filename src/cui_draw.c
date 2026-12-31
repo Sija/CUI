@@ -28,7 +28,7 @@ void cui__draw_reset(cui_ctx *ui) {
     cui_rect full = { 0, 0, ui->vw * ui->scale, ui->vh * ui->scale };
     dl->clip_stack[0] = full;
     dl->xform_depth = 1;
-    cui_xform id = { 1, 0, 0, 1, 0, 0 };
+    cui_xform id = { 1, 0, 0, 1, 0 };
     dl->xform_stack[0] = id;
     dl->cur_tex = 0;
 }
@@ -60,8 +60,17 @@ void cui__push_xform(cui_ctx *ui, float s, float ox, float oy, float alpha, floa
     n.ox = bx * p.scale + p.ox;
     n.oy = by * p.scale + p.oy;
     n.alpha = alpha * p.alpha;
-    n.tx = n.ty = 0;
+    n.lift = p.lift;
     dl->xform_stack[dl->xform_depth++] = n;
+}
+
+/** Draw what follows higher by lift points. What is hit tested stays, see cui__xform_rect. */
+void cui__push_lift(cui_ctx *ui, float lift) {
+    cui_draw_list *dl = &ui->dl;
+    if (dl->xform_depth >= 32) return;
+    cui__push_xform(ui, 1, 0, 0, 1, 0, -lift);
+    cui_xform *x = &dl->xform_stack[dl->xform_depth - 1];
+    x->lift += lift * ui->scale * x->scale;
 }
 
 void cui__pop_xform(cui_ctx *ui) { if (ui->dl.xform_depth > 1) ui->dl.xform_depth--; }

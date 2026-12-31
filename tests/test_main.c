@@ -750,6 +750,62 @@ static void test_nav_highlight(void) {
     cui_destroy(ui);
 }
 
+/* A hoverable card rises under the pointer, but its edge and those of the controls in it stay
+ * where they were for the pointer: it used to rise away from it and drop back, over and over. */
+typedef struct { cui_id button; bool on_card, on_button; } lift_ctx;
+static void build_lift_card(cui_ctx *ui, void *u) {
+    lift_ctx *c = u;
+    cui_column(ui, .pad = 40) {
+        cui_card(ui, .id = "card", .hoverable = true, .width = CUI_PX(200)) {
+            c->on_card = cui_last_hovered(ui);
+            cui_text(ui, "Project");
+            cui_button(ui, "Open");
+            c->button = cui_last_id(ui);
+            c->on_button = cui_last_hovered(ui);
+        }
+    }
+}
+/** Rest the pointer at y and say whether what is under it stays the same and the window comes to rest. */
+static bool hover_settles(cui_ctx *ui, lift_ctx *c, float x, float y) {
+    cui_input_mouse_move(ui, 700, 500);
+    run(ui, build_lift_card, c, 60);
+    cui_input_mouse_move(ui, x, y);
+    run(ui, build_lift_card, c, 60);
+    lift_ctx was = *c;
+    for (int f = 0; f < 30; f++) {
+        run(ui, build_lift_card, c, 1);
+        if (c->on_card != was.on_card || c->on_button != was.on_button || cui_needs_redraw(ui)) return false;
+    }
+    return true;
+}
+static void test_card_hover_edge(void) {
+    printf("card: the pointer on an edge does not make it rise and drop\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    lift_ctx c = { 0 };
+    run(ui, build_lift_card, &c, 4);
+    cui_rect card = rect_of(ui, cui_make_id(ui, "card")), button = rect_of(ui, c.button);
+    float x = button.x + button.w / 2, edges[] = { card.y, card.y + card.h, button.y, button.y + button.h };
+    for (int e = 0; e < 4; e++)
+        for (float d = -2.5f; d < 3; d++) CHECK(hover_settles(ui, &c, x, edges[e] + d));
+    /* it still rises, by 2, and the pointer finds it where it rests */
+    CHECK(hover_settles(ui, &c, x, card.y + card.h - 0.5f) && c.on_card);
+    enum { width = 800, height = 600 };
+    static unsigned char px[height * width * 4];
+    float top[2];
+    for (int lifted = 0; lifted < 2; lifted++) {
+        cui_input_mouse_move(ui, lifted ? x : 700, lifted ? card.y + 8 : 500);
+        run(ui, build_lift_card, &c, 60);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, width, height, width * 4, CUI_SW_RGBA);
+        int y = (int)(card.y + card.h / 2), cx = (int)card.x + 20;
+        const unsigned char *in = &px[((int)(card.y + 12) * width + cx) * 4];
+        while (y > 0 && px[(y * width + cx) * 4] == in[0]) y--;   /* up to the border */
+        top[lifted] = (float)y;
+    }
+    CHECK(top[0] - top[1] == 2);
+    cui_destroy(ui);
+}
+
 /* A click focuses without a ring; the next key shows the ring and acts on
  * that control, unless an open popup above it owns the keyboard. */
 typedef struct { int clicks, sel; cui_id button, select; } ck_ctx;
@@ -21746,6 +21802,7 @@ int main(void) {
     test_keyboard_nav();
     test_copy_button_focus();
     test_nav_highlight();
+    test_card_hover_edge();
     test_clipboard_api();
     test_clip_stack_overflow();
     test_disabled_scope_overflow();
