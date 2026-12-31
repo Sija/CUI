@@ -715,6 +715,15 @@ static int cui__edit_delete_end(cui__edit_frame *c, bool stale) {
     return c->word_mod ? cui__word_right(c->buf, c->len, e->cursor) : cui__utf8_next(c->buf, c->len, e->cursor);
 }
 
+/* where Command+Backspace stops: the start of the line, as shown, or before one character when the caret is there already.
+ * `stale`: the text changed this frame, so it is wrapped again first. */
+static int cui__edit_delete_line_start(cui__edit_frame *c, bool stale) {
+    if (!c->multiline) return 0;
+    if (stale) c->nlines = cui__edit_lines(c->ui, c->font, c->size, c->buf, c->len, c->area.w, c->password, &c->lines);
+    int start = c->lines[cui__caret_line(c->lines, c->nlines, c->e->cursor, c->e->line_end)].start;
+    return start < c->e->cursor ? start : cui__utf8_prev(c->buf, c->e->cursor);
+}
+
 /* undo and redo, Backspace, Delete, Enter in a text area, and typed text */
 static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     cui_ctx *ui = c->ui;
@@ -732,7 +741,8 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
         if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); cui__edit_collapse(e, s0, false); }
         else if (e->cursor > 0) {
-            int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__utf8_prev(buf, e->cursor);
+            int to = c->word_mod ? cui__word_left(buf, e->cursor)
+                   : c->line_mod ? cui__edit_delete_line_start(c, c->edited || res->changed) : cui__utf8_prev(buf, e->cursor);
             cui__delete_range(buf, &c->len, to, e->cursor);
             cui__edit_collapse(e, to, false);
         }
