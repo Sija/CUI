@@ -1736,6 +1736,16 @@ static void test_text_area_line_end_kept(void) {
         CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
         CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
 
+        /* a letter that no longer fits leaves the caret where it is */
+        char full[sizeof p.text];
+        memset(full, 'a', sizeof full - 1); full[sizeof full - 1] = 0;
+        first = line_end_start(ui, &p, full);
+        key(ui, build_password_area, &p, CUI_KEY_END, 0);
+        type(ui, build_password_area, &p, "X");
+        CHECK(strcmp(p.text, full) == 0);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+
         /* a replacement puts the caret at the start of the third line; Home and End in the same frame go from there */
         for (int end = 0; end < 2; end++) {
             first = line_end_start(ui, &p, word);

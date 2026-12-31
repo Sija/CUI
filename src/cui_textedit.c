@@ -552,7 +552,7 @@ static void cui__edit_replace_selection(cui__edit_frame *c, const char *text, in
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
     cui__delete_range(c->buf, &c->len, s0, s1);
     int m = cui__insert(c->buf, &c->len, c->cap, s0, text, n, newlines);
-    cui__edit_collapse(e, s0 + m, false);
+    cui__edit_collapse(e, s0 + m, s0 == s1 && m == 0 && e->line_end);   /* it stays when nothing fits */
     c->edited = true;
 }
 
