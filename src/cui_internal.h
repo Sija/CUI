@@ -550,6 +550,8 @@ typedef struct cui_popup {
     cui_id trigger;            /* control that toggles the popup, when it is not the anchor */
     cui_rect anchor_rect;
     bool open;
+    bool open_prev;            /* open when this frame began */
+    bool passive;              /* a hover card: it asks nothing of the user */
     bool at_mouse;
     cui_vec2 mouse;
     uint64_t opened_frame;

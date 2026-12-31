@@ -89,6 +89,17 @@ bool cui_popover_is_open(cui_ctx *ui, const char *id) {
     return p && p->open;
 }
 
+/** Counts what closed in this frame: the key or click that closed it is still pressed for the app. */
+bool cui_popup_is_open(cui_ctx *ui) {
+    for (int i = 0; i < ui->popup_count; i++) {
+        const cui_popup *p = &ui->popups[i];
+        if (!p->passive && (p->open || (ui->in_frame && p->open_prev))) return true;
+    }
+    return false;
+}
+
+bool cui_modal_is_open(cui_ctx *ui) { return ui->modal.id || (ui->in_frame && ui->prev_modal.id); }
+
 static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad) {
     n->bg = CUI_C(ui, SURFACE_RAISED);
     n->border = 1;
