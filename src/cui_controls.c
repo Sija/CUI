@@ -494,8 +494,8 @@ bool cui_rating(cui_ctx *ui, const char *id_str, int *value, int max) {
 /* Chips                                                                    */
 /* ------------------------------------------------------------------------ */
 
-/* mark: the room for the icon, 0 closed to 1 open */
-typedef struct { float hover, sel, focus; cui_spring press, mark; } cui__chip_state;
+/* mark: the room for the icon, 0 closed to 1 open; checked: what it shows is the check */
+typedef struct { float hover, sel, focus; cui_spring press, mark; bool checked; } cui__chip_state;
 
 /** The check, or the chip's own icon. A chip without an icon opens the room for the check little by
  * little and closes it again, so neither the chip nor what comes after it jumps. */
@@ -533,6 +533,8 @@ bool cui_chip_ex(cui_ctx *ui, const char *label, bool *selected, const cui_chip_
     float mark = sel || o->icon ? 1.0f : 0.0f;
     if (st->press.x == 0 && st->press.v == 0) { st->press.x = 1; st->mark.x = mark; }   /* new: nothing to open yet */
     cui__spring(ui, &st->press, r.pressed ? CUI__PRESS : 1.0f, CUI_SPRING_SNAPPY);
+    if (mark > 0) st->checked = sel;
+    else if (!st->checked) st->mark = (cui_spring){ 0 };   /* the app took the chip's own icon away: only a check closes its room */
     cui__spring(ui, &st->mark, mark, CUI__SPRING_EXPAND);
     float open = CUI_CLAMP(st->mark.x, 0, 1);
     int i = cui__node_new(ui, id);

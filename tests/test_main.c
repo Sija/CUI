@@ -806,6 +806,12 @@ static void test_chip_mark(void) {
     chips_ctx icons = { .icon = CUI_ICON_TAG };
     run(ui, build_chips, &icons, 60);
     CHECK(fabsf(chip_glide(ui, &icons, &step)) < 0.01f && step < 0.01f && icons.on[0]);
+    /* an icon that the app takes away goes at once: no check in the room it leaves, as the chip is not selected */
+    icons.on[0] = false;
+    run(ui, build_chips, &icons, 60);
+    icons.icon = NULL;
+    run(ui, build_chips, &icons, 1);
+    CHECK(fabsf(rect_of(ui, icons.id[0]).w - off) < 0.01f);
     cui_destroy(ui);
     /* reduced motion: at once */
     ui = new_ctx();
