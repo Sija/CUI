@@ -163,7 +163,7 @@ bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, f
         /* A row that the pointer highlighted lets go when the pointer leaves the menu. One that the keys
          * reached stays, and so does the chosen row of a list that the pointer has not been over yet. */
         bool pointer_in = ui->hot_layer == id || cui__layer_is_open_popup_after(ui, ui->hot_layer, p);
-        if (p->open && nav->pointer_in && !pointer_in && !nav->keyboard) { nav->left = nav->highlight; nav->highlight = -1; }
+        if (p->open && nav->pointer_in && !pointer_in && !nav->keyboard && nav->highlight >= 0) { nav->left = nav->highlight; nav->highlight = -1; }
         nav->pointer_in = pointer_in;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
             bool down = cui_key_pressed(ui, CUI_KEY_DOWN), up_key = cui_key_pressed(ui, CUI_KEY_UP);

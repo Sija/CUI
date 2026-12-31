@@ -7787,6 +7787,20 @@ static void test_menu_pointer_leaves(void) {
     run(ui, build_menu, &m, 2);
     key(ui, build_menu, &m, CUI_KEY_ENTER, 0);
     CHECK(m.chosen == 2);
+
+    /* the pointer leaves the first row, then crosses the padding above it: the keys still go on from that row */
+    m.chosen = 0;
+    run(ui, build_menu, &m, 60);
+    click_at(ui, build_menu, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu, &m, 2);
+    const float ys[] = { second - 32, 550, tr.y + tr.h + 6 + 3, 550 };
+    for (int k = 0; k < 4; k++) {
+        cui_input_mouse_move(ui, x, ys[k]);
+        run(ui, build_menu, &m, 2);
+    }
+    key(ui, build_menu, &m, CUI_KEY_DOWN, 0);
+    key(ui, build_menu, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 2);
     cui_destroy(ui);
 }
 
