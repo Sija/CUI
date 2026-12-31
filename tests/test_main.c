@@ -13958,10 +13958,10 @@ static void test_rings_center(void) {
     cui_destroy(ui);
 }
 
-typedef struct { int max_rows; cui_id id; } bar_list_app;
+typedef struct { int max_rows; cui_id id; float dev; } bar_list_app;
 static void build_bar_list(cui_ctx *ui, void *u) {
-    static const cui_viz_item items[] = { { "Forum", 34 }, { "GitHub", 19 }, { "DEV", 2 } };
     bar_list_app *a = u;
+    cui_viz_item items[] = { { "Forum", 34 }, { "GitHub", 19 }, { "DEV", 2 + a->dev } };
     cui_column(ui, .pad = 40, .width = CUI_GROW(1), .height = CUI_GROW(1), .bg = PLAIN_BACKDROP) {
         cui_bar_list(ui, "places", items, 3, .width = CUI_PX(300), .max_rows = a->max_rows);
         a->id = cui_last_id(ui);
@@ -13997,6 +13997,17 @@ static void test_bar_list_highlight(void) {
         r = rect_of(ui, a.id);
         CHECK(shows_backdrop(ui, r.x + 2, r.y + r.h + 3) && shows_backdrop(ui, r.x + 2, r.y + r.h + 20));
     }
+
+    /* the first row makes way for another one: its bar goes at the edge of the list, without
+     * showing where the highlight has room */
+    a.dev = 50;
+    int below = 0;
+    for (int i = 0; i < 60; i++) {
+        run(ui, build_bar_list, &a, 1);
+        r = rect_of(ui, a.id);
+        if (!shows_backdrop(ui, r.x + 20, r.y + r.h + 1)) below++;
+    }
+    CHECK(below == 0);
     cui_destroy(ui);
 }
 
