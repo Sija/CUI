@@ -320,7 +320,9 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
                     float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
                     float a = (blink > 0.35f || p->caret_phase < 0.5) ? 1.0f : 0.0f;
                     float cx = r.x + cui__x_at(ui, p, line, ll, p->cursor - L->start);
-                    cui_rect cr = { roundf(cx * ui->scale) / ui->scale - 0.5f, ty, 1.5f, fh };
+                    /* the space that a line wraps at can reach past the edge; the caret after it stays inside */
+                    float left = CUI_MIN(roundf(cx * ui->scale) / ui->scale - 0.5f, CUI_MAX(r.x, r.x + r.w - 1.5f));
+                    cui_rect cr = { left, ty, 1.5f, fh };
                     cui_draw_rect(ui, cr, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
                 }
             }
@@ -378,12 +380,14 @@ static void cui__undo_push_kind(cui_ctx *ui, cui_edit_state *e, const char *buf,
         cui__free(ui, e->undo[0]);
         memmove(e->undo, e->undo + 1, sizeof(char *) * (CUI__UNDO_MAX - 1));
         memmove(e->undo_cursor, e->undo_cursor + 1, sizeof(int) * (CUI__UNDO_MAX - 1));
+        memmove(e->undo_line_end, e->undo_line_end + 1, sizeof(bool) * (CUI__UNDO_MAX - 1));
         e->undo_count--;
     }
     size_t n = strlen(buf);
     e->undo[e->undo_count] = cui__alloc(ui, n + 1);
     memcpy(e->undo[e->undo_count], buf, n + 1);
     e->undo_cursor[e->undo_count] = e->cursor;
+    e->undo_line_end[e->undo_count] = e->line_end;
     e->undo_count++;
     e->undo_pos = e->undo_count;
 }
@@ -404,6 +408,7 @@ bool cui__edit_undo_step(cui_ctx *ui, cui_edit_state *e, char *buf, size_t cap, 
     snprintf(buf, cap, "%s", e->undo[e->undo_pos]);
     int len = (int)strlen(buf);
     e->cursor = e->anchor = CUI_MIN(e->undo_cursor[e->undo_pos], len);
+    e->line_end = e->anchor_line_end = e->undo_line_end[e->undo_pos];
     return true;
 }
 
@@ -527,22 +532,27 @@ typedef struct {
 #endif
 } cui__edit_frame;
 
+/* the caret and the anchor are at `pos`; `line_end` as in cui_edit_state */
+static void cui__edit_collapse(cui_edit_state *e, int pos, bool line_end) {
+    e->cursor = e->anchor = pos;
+    e->line_end = e->anchor_line_end = line_end;
+}
+
 /* the caret goes to `to`; without Shift the selection collapses onto it */
-static void cui__edit_move(cui__edit_frame *c, int to) {
-    c->e->cursor = to;
-    c->e->line_end = false;
-    if (!c->shift) c->e->anchor = to;
+static void cui__edit_move_to(cui__edit_frame *c, int to, bool line_end) {
+    if (c->shift) { c->e->cursor = to; c->e->line_end = line_end; }
+    else cui__edit_collapse(c->e, to, line_end);
     c->moved = true;
 }
+static void cui__edit_move(cui__edit_frame *c, int to) { cui__edit_move_to(c, to, false); }
 
 /* replace the selection with `text` (n bytes) and put the caret after it */
 static void cui__edit_replace_selection(cui__edit_frame *c, const char *text, int n, bool newlines) {
     cui_edit_state *e = c->e;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
     cui__delete_range(c->buf, &c->len, s0, s1);
-    e->cursor = e->anchor = s0;
-    int m = cui__insert(c->buf, &c->len, c->cap, e->cursor, text, n, newlines);
-    e->cursor += m; e->anchor = e->cursor;
+    int m = cui__insert(c->buf, &c->len, c->cap, s0, text, n, newlines);
+    cui__edit_collapse(e, s0 + m, false);
     c->edited = true;
 }
 
@@ -576,9 +586,10 @@ static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
             if (pos < len && cui__is_word((unsigned char)buf[pos])) e->anchor = cui__word_left(buf, pos + 1);
             e->cursor = cui__word_right(buf, len, pos);
             if (ui->click_count >= 3) { e->anchor = 0; e->cursor = len; }
+            e->anchor_line_end = false;
         } else {
             e->cursor = pos;
-            if (!(ui->mods & CUI_MOD_SHIFT)) e->anchor = pos;
+            if (!(ui->mods & CUI_MOD_SHIFT)) cui__edit_collapse(e, pos, false);
         }
         e->selecting = true;
     } else if (e->selecting && ui->click_count < 2) {
@@ -598,27 +609,24 @@ static int cui__edit_char_step(const cui__edit_frame *c, bool back) {
 }
 
 /* to the start or the end of the line, as shown, that `from` is on; a field of one line has only the ends of its text */
-static void cui__edit_move_line_edge(cui__edit_frame *c, int from, bool back) {
+static void cui__edit_move_line_edge(cui__edit_frame *c, int from, bool from_line_end, bool back) {
     if (!c->multiline) { cui__edit_move(c, back ? 0 : c->len); return; }
-    const cui_text_layout_line *L = &c->lines[cui__caret_line(c->lines, c->nlines, from, c->e->line_end && from == c->e->cursor)];
-    cui__edit_move(c, back ? L->start : L->end);
-    c->e->line_end = !back;
+    const cui_text_layout_line *L = &c->lines[cui__caret_line(c->lines, c->nlines, from, from_line_end)];
+    cui__edit_move_to(c, back ? L->start : L->end, !back);
 }
 
 /* one Left or Right press; `back` is toward the start of the text */
-static void cui__edit_arrow(cui__edit_frame *c, bool back, int s0, int s1) {
+static void cui__edit_arrow(cui__edit_frame *c, bool back) {
     cui_edit_state *e = c->e;
-    if (!c->shift && s1 > s0 && !c->word_mod && !c->line_mod) {
-        e->cursor = e->anchor = back ? s0 : s1;
-        if (back) e->line_end = false;
-        c->moved = true;
-        return;
-    }
-    int to;
-    if (c->line_mod) { cui__edit_move_line_edge(c, c->shift ? e->cursor : back ? s0 : s1, back); return; }
-    if (c->word_mod) to = back ? cui__word_left(c->buf, e->cursor) : cui__word_right(c->buf, c->len, e->cursor);
-    else to = cui__edit_char_step(c, back);
-    cui__edit_move(c, to);
+    /* without Shift, a selection counts from its end on the side of the arrow, which is the caret or the anchor */
+    bool selected = !c->shift && e->cursor != e->anchor;
+    bool at_anchor = selected && back != (e->cursor < e->anchor);
+    int from = at_anchor ? e->anchor : e->cursor;
+    bool from_line_end = at_anchor ? e->anchor_line_end : e->line_end;
+    if (c->line_mod) cui__edit_move_line_edge(c, from, from_line_end, back);
+    else if (c->word_mod) cui__edit_move(c, back ? cui__word_left(c->buf, e->cursor) : cui__word_right(c->buf, c->len, e->cursor));
+    else if (selected) cui__edit_move_to(c, from, from_line_end);
+    else cui__edit_move(c, cui__edit_char_step(c, back));
 }
 
 /** Arrows, Home, End and select all. */
@@ -627,16 +635,15 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
     cui_edit_state *e = c->e;
     const char *buf = c->buf;
     int len = c->len;
-    int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
     /* in right-to-left text the arrows follow the reading order, not the screen: Left goes forward */
     bool left_is_forward = false;
 #ifdef CUI_TEXT_SHAPING
     left_is_forward = c->fl.on && c->fl.line.base;
 #endif
     for (int rep = cui_key_pressed(ui, CUI_KEY_LEFT) ? ui->kpressed[CUI_KEY_LEFT] : 0; rep > 0; rep--)
-        cui__edit_arrow(c, !left_is_forward, s0, s1);
+        cui__edit_arrow(c, !left_is_forward);
     for (int rep = cui_key_pressed(ui, CUI_KEY_RIGHT) ? ui->kpressed[CUI_KEY_RIGHT] : 0; rep > 0; rep--)
-        cui__edit_arrow(c, left_is_forward, s0, s1);
+        cui__edit_arrow(c, left_is_forward);
     c->vertical = c->multiline && (cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_DOWN));
     if (c->vertical) {
         cui_text_layout_line *lines = c->lines;
@@ -651,18 +658,17 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
         else {
             cui_text_layout_line *T = &lines[target];
             int pos = T->start + cui__edit_hit(ui, &c->measure, buf + T->start, T->end - T->start, x);
-            if (target < nlines - 1 && pos == T->end && T->end == lines[target + 1].start && pos > T->start) pos = cui__utf8_prev(buf, pos);
-            cui__edit_move(c, pos);
+            cui__edit_move_to(c, pos, pos == T->end && pos > T->start);
         }
         e->preferred_x = x;
     }
     if (cui_key_pressed(ui, CUI_KEY_HOME)) {
         if (c->prim) cui__edit_move(c, 0);
-        else cui__edit_move_line_edge(c, e->cursor, true);
+        else cui__edit_move_line_edge(c, e->cursor, e->line_end, true);
     }
     if (cui_key_pressed(ui, CUI_KEY_END)) {
         if (c->prim) cui__edit_move(c, len);
-        else cui__edit_move_line_edge(c, e->cursor, false);
+        else cui__edit_move_line_edge(c, e->cursor, e->line_end, false);
     }
     if (c->prim && cui_key_pressed(ui, CUI_KEY_A)) { e->anchor = 0; e->cursor = len; c->moved = true; }
 }
@@ -680,7 +686,7 @@ static void cui__edit_clipboard(cui__edit_frame *c) {
         if (cui_key_pressed(ui, CUI_KEY_X) && !c->read_only) {
             cui__undo_push(ui, e, c->buf);
             cui__delete_range(c->buf, &c->len, s0, s1);
-            e->cursor = e->anchor = s0;   /* the selection is gone; a paste in the same frame inserts at the caret */
+            cui__edit_collapse(e, s0, false);   /* the selection is gone; a paste in the same frame inserts at the caret */
             c->edited = true;
         }
     }
@@ -724,18 +730,18 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     for (int rep = ui->kpressed[CUI_KEY_BACKSPACE]; rep > 0; rep--) {
         s0 = CUI_MIN(e->cursor, e->anchor); s1 = CUI_MAX(e->cursor, e->anchor);
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
-        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
+        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); cui__edit_collapse(e, s0, false); }
         else if (e->cursor > 0) {
             int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__utf8_prev(buf, e->cursor);
             cui__delete_range(buf, &c->len, to, e->cursor);
-            e->cursor = e->anchor = to;
+            cui__edit_collapse(e, to, false);
         }
         c->edited = true;
     }
     for (int rep = ui->kpressed[CUI_KEY_DELETE]; rep > 0; rep--) {
         s0 = CUI_MIN(e->cursor, e->anchor); s1 = CUI_MAX(e->cursor, e->anchor);
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
-        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
+        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); cui__edit_collapse(e, s0, false); }
         else if (e->cursor < c->len) {
             int to = cui__edit_delete_end(c, c->edited || res->changed);
             cui__delete_range(buf, &c->len, e->cursor, to);
@@ -797,7 +803,8 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
         } else if (c->nlines > 0) {   /* the caret's line, so the candidate list opens under it, not under the whole area */
             int ln = cui__caret_line(c->lines, c->nlines, e->cursor, e->line_end);
             const cui_text_layout_line *L = &c->lines[ln];
-            cr.x = area.x + cui__x_at(ui, &c->measure, c->buf + L->start, L->end - L->start, e->cursor - L->start);
+            float cx = cui__x_at(ui, &c->measure, c->buf + L->start, L->end - L->start, e->cursor - L->start);
+            cr.x = area.x + CUI_MIN(cx, CUI_MAX(0, area.w - 1));   /* as the caret is drawn */
             cr.y = area.y + (float)ln * c->line_h - e->scroll_y;
             cr.h = c->line_h;
         }
@@ -900,6 +907,7 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
         if (eb < 0) eb = ab;
         c.e->anchor = ab;
         c.e->cursor = eb;
+        c.e->line_end = c.e->anchor_line_end = false;
         c.edited = true;
         /* consumed: a later field must not apply it again this frame */
         ui->ime.replace.set = false;
@@ -914,7 +922,7 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
         if (a >= 0 && b >= 0) {
             c.e->cursor = b;
             c.e->anchor = a;
-            c.e->line_end = false;
+            c.e->line_end = c.e->anchor_line_end = false;
             c.moved = true;
             /* consumed: a later field must not apply it again this frame */
             ui->ime.select.set = false;
@@ -926,7 +934,7 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
     if (!read_only) cui__edit_typing(&c, &res);
     if ((!multiline || c.prim) && cui_key_pressed(ui, CUI_KEY_ENTER)) res.submitted = true;
     if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
-        if (e->cursor != e->anchor) e->anchor = e->cursor;
+        if (e->cursor != e->anchor) cui__edit_collapse(e, e->cursor, e->line_end);
         else {
             ui->focus = 0;
             ui->edit = NULL;
@@ -936,7 +944,6 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
         }
     }
     if (c.edited) res.changed = true;
-    if (res.changed) e->line_end = false;
     if (c.edited || c.moved) ui->caret_time = ui->time;
     if (c.edited) e->last_cursor = e->cursor;
     if ((c.edited || c.moved) && !c.vertical) e->preferred_x = -1;
