@@ -1063,6 +1063,7 @@ static inline void cui__shear_text(cui_ctx *ui, int v0, float base) {
 #define CUI__UNDO_MAX 48
 typedef struct cui_edit_state {
     int cursor, anchor;        /* byte offsets */
+    bool line_end;             /* the caret is after the last character of a line that breaks inside a word, not at the start of the next */
     float scroll_x, scroll_y;  /* single line horizontal scroll / textarea vertical */
     float preferred_x;         /* for up/down in text areas */
     bool selecting;

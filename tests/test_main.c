@@ -1614,6 +1614,58 @@ static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
 
+/** A line that breaks inside a word has its end after its last character, though the next line starts at the same offset. */
+static void test_text_area_long_word_ends(void) {
+    printf("text area: the end of a line that breaks inside a word\n");
+#if defined(__APPLE__)
+    enum { WAYS = 2 };   /* also with Command and the arrows */
+#else
+    enum { WAYS = 1 };
+#endif
+    for (int way = 0; way < WAYS * 2; way++) {
+        bool command = way > 1;
+        cui_key end = command ? CUI_KEY_RIGHT : CUI_KEY_END, home = command ? CUI_KEY_LEFT : CUI_KEY_HOME;
+        int mods = command ? CUI_MOD_SUPER : 0;
+        cui_ctx *ui = new_ctx();
+        cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = ime_rect });
+        cui_set_viewport(ui, 320, 100, 1);
+        password_area_ctx p = { "", way % 2 == 1, 0 };
+        memset(p.text, 'a', 80);
+        run(ui, build_password_area, &p, 2);
+        cui_rect r = rect_of(ui, p.id);
+        click_at(ui, build_password_area, &p, r.x + 14, r.y + 14);
+        key(ui, build_password_area, &p, home, mods);
+        cui_rect first = g_ime_caret;
+        key(ui, build_password_area, &p, end, mods);
+        cui_rect last = g_ime_caret;
+        CHECK_NEAR(last.y, first.y, 0.01);
+        CHECK(last.x > first.x + 100);
+        /* it stays there, and one character back is on the same line */
+        key(ui, build_password_area, &p, end, mods);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_LEFT, 0);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        CHECK(g_ime_caret.x < last.x);
+        /* back to the start, and down from there to the same offset, which is now the start of the second line */
+        key(ui, build_password_area, &p, end, mods);
+        key(ui, build_password_area, &p, home, mods);
+        CHECK_NEAR(g_ime_caret.x, first.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+        CHECK_NEAR(g_ime_caret.x, first.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y + first.h, 0.01);
+        type(ui, build_password_area, &p, "X");
+        int down = (int)strcspn(p.text, "X");
+        key(ui, build_password_area, &p, CUI_KEY_BACKSPACE, 0);
+        key(ui, build_password_area, &p, CUI_KEY_UP, 0);
+        key(ui, build_password_area, &p, end, mods);
+        type(ui, build_password_area, &p, "X");
+        CHECK((int)strcspn(p.text, "X") == down);
+        cui_destroy(ui);
+    }
+}
+
 static void test_textarea_ime_caret(void) {
     printf("text area: the IME is told the caret's line, not the whole area\n");
     cui_ctx *ui = new_ctx();
@@ -21811,6 +21863,7 @@ int main(void) {
     test_empty_field_caret();
     test_textarea_and_clear();
     test_textarea_ime_caret();
+    test_text_area_long_word_ends();
     test_nested_textarea_wheel();
     test_scroll_reveal();
     test_scroll_reveal_fractional();
