@@ -806,6 +806,48 @@ static void test_card_hover_edge(void) {
     cui_destroy(ui);
 }
 
+/* While a card is up, what is in it is clipped where it is drawn and takes the pointer where it rests. */
+typedef struct { cui_id wheel; cui_rect canvas, strip; bool took; } lift_clip_ctx;
+static void paint_lift_wheel(cui_ctx *ui, cui_rect r, void *user) { cui_wheel_region(ui, *(cui_id *)user, r); }
+static void build_lift_clip(cui_ctx *ui, void *u) {
+    lift_clip_ctx *c = u;
+    cui_column(ui, .pad = 40, .gap = 40) {
+        cui_card(ui, .id = "canvas card", .hoverable = true, .pad = 20, .width = CUI_PX(200)) {
+            c->wheel = cui_make_id(ui, "wheel");
+            cui_vec2 way;
+            c->took |= cui_wheel_take(ui, c->wheel, &way);
+            c->canvas = cui_canvas(ui, "canvas", CUI_PX(100), CUI_PX(50), paint_lift_wheel, &c->wheel, sizeof c->wheel).rect;
+        }
+        /* the strip in the card starts where the box around the card ends */
+        cui_column(ui, .id = "clip", .clip = true, .width = CUI_PX(200), .height = CUI_PX(60)) {
+            cui_card(ui, .id = "strip card", .hoverable = true, .pad = 10, .gap = 1, .width = CUI_PX(200), .height = CUI_PX(100)) {
+                cui_box(ui, .height = CUI_PX(49)) {}
+                cui_box(ui, .id = "strip", .width = CUI_PX(100), .height = CUI_PX(30), .bg = PLAIN_BACKDROP) { c->strip = cui_get_rect(ui, cui_make_id(ui, "strip")); }
+            }
+        }
+    }
+}
+static void test_card_lift_clip(void) {
+    printf("card: while it is up, its content is clipped as drawn and hit where it rests\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    lift_clip_ctx c = { 0 };
+    run(ui, build_lift_clip, &c, 4);
+    cui_input_mouse_move(ui, c.canvas.x + 20, c.canvas.y - 10);   /* on the card, which rises */
+    run(ui, build_lift_clip, &c, 60);
+    cui_input_mouse_move(ui, c.canvas.x + 20, c.canvas.y + c.canvas.h - 1);   /* the canvas still ends here for the pointer */
+    cui_input_scroll(ui, 0, 1);
+    run(ui, build_lift_clip, &c, 2);
+    CHECK(c.took);
+    cui_rect clip = rect_of(ui, cui_make_id(ui, "clip"));
+    CHECK(c.strip.y == clip.y + clip.h);
+    CHECK(!shows_backdrop(ui, c.strip.x + 50, c.strip.y - 1));
+    cui_input_mouse_move(ui, clip.x + 20, clip.y + 5);
+    run(ui, build_lift_clip, &c, 60);
+    CHECK(shows_backdrop(ui, c.strip.x + 50, c.strip.y - 1) && !shows_backdrop(ui, c.strip.x + 50, c.strip.y));
+    cui_destroy(ui);
+}
+
 /* A click focuses without a ring; the next key shows the ring and acts on
  * that control, unless an open popup above it owns the keyboard. */
 typedef struct { int clicks, sel; cui_id button, select; } ck_ctx;
@@ -21803,6 +21845,7 @@ int main(void) {
     test_copy_button_focus();
     test_nav_highlight();
     test_card_hover_edge();
+    test_card_lift_clip();
     test_clipboard_api();
     test_clip_stack_overflow();
     test_disabled_scope_overflow();

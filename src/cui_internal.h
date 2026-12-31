@@ -231,6 +231,7 @@ typedef struct cui_draw_list {
     cui_draw_cmd *cmd; int cmd_count, cmd_cap;
     cui_scroll_blit scroll_blits[CUI__MAX_SCROLL_BLITS]; int scroll_blit_count;
     cui_rect clip_stack[64]; int clip_depth;
+    cui_rect hit_clip_stack[64];   /* the same clips where they rest, for what is hit tested: see lift in cui_node */
     int clip_overflow;   /* pushes past the stack's capacity: their pops must not pop a parent */
     cui_xform xform_stack[32]; int xform_depth;
     cui_texture cur_tex;
@@ -446,6 +447,7 @@ int cui__float_begin(cui_ctx *ui, cui_id id, int z, cui_id anchor, int placement
 void cui__float_end(cui_ctx *ui);
 int cui__absolute(cui_ctx *ui, cui_id id, float x, float y, float w, float h);
 cui_rect cui__xform_rect(cui_ctx *ui, cui_rect r);
+cui_rect cui__paint_visible(cui_ctx *ui, cui_rect r);
 void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags);
 /* From a paint callback: the wheel over r (inside the current clip) goes to id, ahead of any scroll area under it. */
 void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r);

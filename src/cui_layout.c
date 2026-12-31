@@ -1263,15 +1263,25 @@ static void cui__scroll_hint(cui_ctx *ui, cui_node *n, cui_rect clip, int cmd_fi
     (void)cui__draw_split(ui);
 }
 
+/** Is nothing of r inside the clip? A lifted node may show there though its place at rest is outside. */
+static bool cui__paint_culled(cui_ctx *ui, cui_rect r, cui_rect clip) {
+    if (r.w == 0 || r.h == 0) return false;
+    cui_rect at = cui__xform_rect(ui, r), vis = cui__rect_intersect(at, clip);
+    if (vis.w > 0 && vis.h > 0) return false;
+    float lift = ui->dl.xform_stack[ui->dl.xform_depth - 1].lift, s = ui->scale;
+    if (lift == 0) return true;
+    cui_rect c = ui->dl.clip_stack[ui->dl.clip_depth - 1];
+    at.y -= lift / s;
+    vis = cui__rect_intersect(at, (cui_rect){ c.x / s, c.y / s, c.w / s, c.h / s });
+    return vis.w <= 0 || vis.h <= 0;
+}
+
 /** Paint a node and its children. frame is the nearest box around it that clips and has rounded corners, or NULL. */
 static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame *frame) {
     cui_node *n = &ui->nodes[i];
     cui_rect r = n->rect;
     /* cull nodes outside the clip (and their subtree) */
-    if (!(n->flags & CUI_NF_FLOATING)) {
-        cui_rect vis = cui__rect_intersect(cui__xform_rect(ui, r), clip);
-        if ((vis.w <= 0 || vis.h <= 0) && !(r.w == 0 || r.h == 0)) return;
-    }
+    if (!(n->flags & CUI_NF_FLOATING) && cui__paint_culled(ui, r, clip)) return;
     bool xf = n->opacity < 0.999f || n->scale != 1.0f || n->tx != 0 || n->ty != 0;
     if (n->lift != 0) cui__push_lift(ui, n->lift);
     if (xf) cui__push_xform(ui, n->scale, r.x + r.w * 0.5f, r.y + r.h * 0.5f, n->opacity, n->tx, n->ty);
@@ -1350,9 +1360,9 @@ void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags) { cu
 
 #define CUI__WHEEL_XFORM 0x5E1F0A2Du   /* salts the id of a wheel area's recorded transform */
 
-/* the visible part of r, on the screen: under the transform and inside the clip of the moment */
-static cui_rect cui__paint_visible(cui_ctx *ui, cui_rect r) {
-    cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
+/* the part of r that takes the pointer: under the transform and inside the clip of the moment, both without a lift */
+cui_rect cui__paint_visible(cui_ctx *ui, cui_rect r) {
+    cui_rect clip = ui->dl.hit_clip_stack[ui->dl.clip_depth - 1];
     float s = ui->scale;
     return cui__rect_intersect(cui__xform_rect(ui, r), (cui_rect){ clip.x / s, clip.y / s, clip.w / s, clip.h / s });
 }
