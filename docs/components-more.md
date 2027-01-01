@@ -855,7 +855,7 @@ cui_code_block(ui, "counter", source, .lang = "c", .title = "counter.c", .line_n
 
 Highlighting for C, C++, JavaScript, TypeScript, Python, Rust, Go, JSON and shell, in colors that follow the theme. Long lines scroll sideways, `max_height` makes the block scroll vertically, and the copy button morphs into a check after copying.
 
-Returns nothing. `source` is your string, read on every frame, so it can change while it is shown. `lang` takes "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html" or "xml", and "text" for no colors. SQL keywords, types and `NULL`, `TRUE` and `FALSE` match in any case, `--` starts a comment and `/* */` comments run across lines. HTML and XML highlight tags, attribute names, quoted values, entities and `<!-- -->` comments, including tags, attributes and comments that span lines. What stands inside `<script>` and `<style>` is colored as markup too, not as JavaScript or CSS. The title bar shows `title`, or the language when there is no title, and holds the copy button: a block with neither, or with `no_header`, has no copy button. `highlight_from` and `highlight_to` are line numbers from 1, and `highlight_from` alone marks one line. To let people change the code, use the code editor.
+Returns nothing. `source` is your string, read on every frame, so it can change while it is shown. `lang` takes "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml" or "yaml", and "text" for no colors. SQL keywords, types and `NULL`, `TRUE` and `FALSE` match in any case, `--` starts a comment and `/* */` comments run across lines. HTML and XML highlight tags, attribute names, quoted values, entities and `<!-- -->` comments, including tags, attributes and comments that span lines. YAML highlights keys, quoted text, numbers, dates, `true`, `false`, `null` and `#` comments. What stands inside `<script>` and `<style>` is colored as markup too, not as JavaScript or CSS. The title bar shows `title`, or the language when there is no title, and holds the copy button: a block with neither, or with `no_header`, has no copy button. `highlight_from` and `highlight_to` are line numbers from 1, and `highlight_from` alone marks one line. To let people change the code, use the code editor.
 
 Keyboard: the copy button takes Tab, and Enter or Space presses it. The code itself takes no focus.
 
@@ -933,6 +933,42 @@ Mouse: click places the caret, Shift+click extends, drag selects (the view scrol
 - Enter starts the new line at this line's indentation, one level deeper after an opening bracket in C-like languages or a colon in Python; between a pair of brackets the closing one moves to a line of its own. A closing brace typed on a blank line steps back a level.
 - Ctrl+F opens the find bar with the selected text: the matches are boxed, Enter and Shift+Enter (or the arrows) go to the next and previous one, wrapping around, and the count shows which one is selected. Case is ignored. Ctrl+G opens go to line (`42` or `42:7`). Esc closes the bar and returns to the code.
 - Esc in the code closes the find bar, or else clears the selection; with neither, it lets the next Tab move focus out of the editor, since Tab otherwise types.
+
+### Markdown editor
+
+An editor for markdown text that styles the source where it stands, for notes, comments and documentation.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/markdown-editor-dark.png"><img src="images/components/markdown-editor.png" alt="Markdown editor"></picture>
+
+```c
+static char note[64 * 1024] = "# Today\n\n- [ ] water the **fern**\n";   /* yours: edited in place, NUL terminated */
+
+cui_markdown_editor_result r = cui_markdown_editor(ui, "note", note, sizeof note, .height = -1,
+                                                   .placeholder = "Write a note");
+if (r.changed) save_note(note);
+if (r.refused) cui_toast(ui, "The note is too long", .tone = CUI_TONE_WARNING);
+if (r.clicked_link) open_link(r.clicked_link);
+```
+
+You own the text: a NUL terminated buffer and its capacity. The buffer is the markdown itself and changes only where it is edited: nothing is parsed into a document and written back, so any syntax is safe in it. An edit that would not fit is refused whole, and the result reports it (`refused`). The result also gives the selection as byte offsets, the length, whether the text changed this frame and whether the editor has the keyboard.
+
+Headings are larger, bold, italic, struck text, inline code and links look as they do in the [markdown view](#markdown-view), ticked tasks and quotes are quieter, and fenced code is highlighted in the languages of the [code block](#code-block). The marks stay in the text, in a muted color. A quote that begins with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` on a line of its own is an alert, as on GitHub: the name and the bar beside the quote get its color. Front matter, the YAML between a `---` on the first line and the next `---` or `...`, is highlighted as such and is not read as markdown; an empty line after the first `---` makes that a rule. The dashes of a rule stand in the middle of a line across the text. Lines wrap, and those of a list item or a quote go on under its text. Only the lines in view are drawn, and an edit lays out again only the paragraphs it touched. `.size` sets the size of the body text, and headings follow it; `.height` defaults to 320 points and a negative height fills the space; `.read_only` keeps selection and copy but refuses every edit; `.placeholder` shows while the text is empty.
+
+`.toolbar = true` puts a row of buttons above the text: a menu with plain text and four levels of headings, bold, italic, struck text, code, link, bulleted, numbered and task lists, quote, undo and redo. Headings, lists and quotes take the whole lines of the selection, and a list or quote button that is on takes the marks away again. Buttons that do not fit go into a menu at the end, as in every [toolbar](#toolbar). In code and in front matter all but undo and redo are off.
+
+Tables and images show as their source. The markdown view does not know alerts and front matter yet: it shows an alert as a quote, and front matter as a rule and text. Text is laid out from left to right, one character after the other, as in the other editors, so for writing Arabic or Persian the editor is not ready yet.
+
+Ctrl+Click (Cmd+Click on a Mac, or Click when `read_only`) on a link or an image, on its text or its address, reports where it goes in `clicked_link`. That is the address or path as it is written, so a relative path is yours to resolve; a bare `www.` address gets `http://` in front. With the key held, the pointer turns into a hand over a link and a tooltip shows the address. Links are not checked, `javascript:` ones too: validate `clicked_link` before passing it to an opener.
+
+Mouse: click places the caret, Shift+click extends, drag selects (the view scrolls when the pointer leaves it), double-click selects a word and triple-click a line of the source. The wheel scrolls, and goes on to what is around the editor at its ends. Keys, with the editor focused (on a Mac, Cmd for Ctrl and Option for the word moves):
+
+- Ctrl+B, Ctrl+I and Ctrl+E make the selection, or the word at the caret, bold, italic or code. When all of it already is, they take the marks away, from the whole bold, italic or code text it is part of. Each paragraph, heading or list item in a selection gets its own marks, and they go around a link, code or other styled text that the selection ends in, so spans never cross; with neither a selection nor a word, the caret goes between two new marks.
+- Ctrl+Shift+X strikes through in the same way.
+- Ctrl+K makes the selection or the word a link and puts the caret where the address goes, or where the text goes when an address was selected. It goes around the marks of styled text: `` `name` `` becomes `` [`name`]() ``. In a link it takes the link away and leaves the text, or the address when there is no text, with a `\` in front where it would turn into a list or a heading; an image can become a link as a whole, and stays as it is otherwise. Where a bracket, a `!` or a `\` in the text would break the link or make it an image, it gets a `\` in front.
+- Enter goes on with a list, a task list or a quote, counting numbers on, also those of the items after it, and keeps the indentation of other lines. On an item or a quote without text it takes the mark away instead. Shift+Enter starts a plain line.
+- Tab moves the selected list items, with all that is in them, under the item above, and Shift+Tab back out. Numbered lists are counted again: indenting the third item makes it the first one in the second, `1.`.
+- In fenced code Tab and Shift+Tab indent by four spaces. Elsewhere Tab moves the focus, and in a list or code it does after Esc.
+- Arrows, Home, End, Page Up, Page Down, selecting, the clipboard and undo work as in a text area. Home and End go to the ends of the wrapped row, and each of the commands above is one step to undo.
 
 ### Rich text editor
 

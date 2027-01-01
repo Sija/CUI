@@ -1088,6 +1088,48 @@ void cui__edit_delete(char *buf, int *len, int a, int b);
 bool cui__edit_is_word(unsigned char c);
 int cui__edit_word_left(const char *s, int pos);
 int cui__edit_word_right(const char *s, int len, int pos);
+/* A scrollbar's thumb in a code or markdown editor: where it starts and how long it is. */
+void cui__ed_thumb(float track, double view, double max, double pos, float *at, float *len);
+
+/* A letter in place of an icon that the icon font does not have, over the button `anchor`, moved down by dy; struck: with a line through it (cui_richtext.c). */
+void cui__letter_on(cui_ctx *ui, int anchor, const char *letter, float size, float dy, bool struck, cui_color c);
+
+/* ---- markdown source (cui_markdown.c): the markdown view's rules, for the editor that styles the source in place ---- */
+enum { CUI__MD_STRONG = 1, CUI__MD_EM = 2, CUI__MD_STRIKE = 4, CUI__MD_CODE = 8, CUI__MD_LINK = 16, CUI__MD_MARK = 32 };
+/* One style per byte of the paragraph s[0..n). CUI__MD_MARK is syntax that the view leaves out: **, `, ](url). */
+void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out);
+/* Where the link or image around byte `at` of a paragraph goes, in frame memory; the inner one of an image in a link. NULL: none. */
+const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at);
+/* A [link](address) or <address> as it stands in a paragraph: all of it, and [a, b) its text, or its address when it has none. */
+typedef struct { int from, to, a, b; bool image; } cui__md_link_source;
+/* The link that the selection [a, b), or the caret when a == b, is in. A bare address is none, and neither is
+ * an image; image: it is in one, and from and to are those of the image when there is no link. */
+bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out);
+/* Whether a link or an address, other than an image, has a part in [a, b). */
+bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b);
+typedef enum { CUI__MDL_TEXT, CUI__MDL_BLANK, CUI__MDL_HEADING, CUI__MDL_UNDERLINE, CUI__MDL_RULE, CUI__MDL_FENCE, CUI__MDL_CODE, CUI__MDL_ALERT } cui__md_line_kind;
+/* What one line is. The offsets are bytes from its start, and the columns count after its quote marks. */
+typedef struct {
+    uint8_t kind, level, quote;      /* cui__md_line_kind; of a heading or its underline; depth of > marks */
+    uint8_t alert;                   /* in a quote that is an alert: 1 [!NOTE], tip, important, warning, 5 caution */
+    bool starts;                     /* a text line that begins its paragraph */
+    bool list, ordered, task, checked;
+    bool indented;                   /* code by its indentation, not in a fence */
+    char ch;                         /* list marker: - * + or . ) after a number */
+    int num;
+    int quote_end, marker, marker_end, box, content;   /* after the > marks; the list marker; its [ ]; after all of them */
+    int text, text_end;              /* a heading without its # marks; otherwise content to the end */
+    int indent, content_col;         /* columns in front of the line's text or list marker, and of an item's text */
+    int lang, lang_len;              /* language of an opening fence */
+} cui__md_source_line;
+typedef struct {
+    int quote, fence_len, fence_col;
+    int items[2], cols[2][16];       /* the list items that the text is in, from the outermost, and the columns of their text: outside of quotes, and in one */
+    char fence;
+    uint8_t alert;
+    bool para;
+} cui__md_scan;                      /* zero at the start of the text */
+void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out);
 
 /* ---- syntax highlighting (cui_code.c): the code block, the code editor and the diff viewer ---- */
 typedef struct {
@@ -1095,6 +1137,7 @@ typedef struct {
     bool block_comments, hash_preproc, backtick, no_caps_types, plain;
     bool fold_case;                    /* keywords, types and constants match in any case (SQL) */
     bool markup;                       /* HTML / XML tags, attributes and comments */
+    bool yaml;                         /* keys, and values without quotes */
     const char *const *consts;         /* more words colored as constants, or NULL */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;

@@ -57,8 +57,8 @@ static bool md_has(md_line L, char c) { return L.len > 0 && memchr(L.s, c, (size
 /* ------------------------------------------------------------------------ */
 
 enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16 };
-typedef struct { const char *p; int len; uint8_t style; int link; } md_run;
-typedef struct { const char *url; int len; bool www, pending, autolink; } md_link;
+typedef struct { const char *p; int len; uint8_t style; int link; const char *src; int src_len; } md_run;   /* src: an entity as it is written, when p is its character */
+typedef struct { const char *url; int len; const char *from, *to, *text_to; bool www, pending, autolink; } md_link;   /* from, to: all of its source; text_to: where the text of a [link]() ends */
 typedef struct { md_run *runs; int nruns; md_link *links; int nlinks; } md_inline;
 
 enum { TK_TXT, TK_DELIM, TK_CODE, TK_BR, TK_LOPEN, TK_LCLOSE, TK_AUTO };
@@ -68,6 +68,7 @@ typedef struct {
     int16_t count, orig;
     int8_t pre[3], post[3];   /* strong, em, strike: closes before / opens after this token */
     int link;
+    const char *src; int src_len;   /* of an entity: as it is written */
 } md_tok;
 
 static bool md_ws(unsigned char c) { return c == 0 || c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
@@ -171,6 +172,7 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
     }
     md_run *r = &runs[(*nr)++];
     r->p = p; r->len = len; r->style = (uint8_t)style; r->link = link;
+    r->src = NULL; r->src_len = 0;
 }
 
 /* Parses inline markdown into styled runs. tail: the text is still arriving
@@ -275,6 +277,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
             if (ob >= 0 && nl < link_cap && (st == 1 || pending)) {
                 md_link *L = &links[nl];
                 L->url = url; L->len = ulen; L->pending = st != 1;
+                L->from = T.t[ob].p; L->to = s + (st == 1 ? end : n); L->text_to = s + i;
                 T.t[ob].link = nl;
                 md_tok *t = md_add(&T, TK_LCLOSE, s + i, 0);
                 if (t) t->link = nl;
@@ -304,6 +307,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
                 md_tok *t = md_add(&T, TK_AUTO, s + i + 1, e - i - 1);
                 if (t) {
                     links[nl].url = s + i + 1; links[nl].len = e - i - 1; links[nl].autolink = true;
+                    links[nl].from = s + i; links[nl].to = s + e + 1;
                     t->link = nl++;
                 }
                 i = e + 1; ts = i;
@@ -320,7 +324,8 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
             }
             if (hit >= 0) {
                 MD_FLUSH();
-                md_add(&T, TK_TXT, ent[hit][1], (int)strlen(ent[hit][1]));
+                md_tok *t = md_add(&T, TK_TXT, ent[hit][1], (int)strlen(ent[hit][1]));
+                if (t) { t->src = s + i; t->src_len = (int)strlen(ent[hit][0]); }
                 i += (int)strlen(ent[hit][0]); ts = i;
                 continue;
             }
@@ -333,6 +338,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
                 md_tok *t = md_add(&T, TK_AUTO, s + i, e - i);
                 if (t) {
                     links[nl].url = s + i; links[nl].len = e - i; links[nl].www = www; links[nl].autolink = true;
+                    links[nl].from = s + i; links[nl].to = s + e;
                     t->link = nl++;
                 }
                 i = e; ts = i;
@@ -389,7 +395,10 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
         for (int q = 0; q < 3; q++) cnt[q] -= t->pre[q];
         int style = (cnt[0] > 0 ? MS_STRONG : 0) | (cnt[1] > 0 ? MS_EM : 0) | (cnt[2] > 0 ? MS_STRIKE : 0);
         switch (t->kind) {
-        case TK_TXT: md_emit(runs, &nr, t->p, t->len, style, cur); break;
+        case TK_TXT:
+            md_emit(runs, &nr, t->p, t->len, style, cur);
+            if (t->src) { runs[nr - 1].src = t->src; runs[nr - 1].src_len = t->src_len; }
+            break;
         case TK_DELIM: if (!t->hidden && t->count > 0) md_emit(runs, &nr, t->p, t->count, style, cur); break;
         case TK_CODE: md_emit(runs, &nr, t->p, t->len, style | MS_CODE, cur); break;
         case TK_BR: md_emit(runs, &nr, t->p, 0, MS_BREAK, -1); break;
@@ -687,6 +696,10 @@ static float md_gap_before(md_ctx *c, const md_box *b, int prev, int kind, int l
 static cui_id md_link_id(md_ctx *c, int seq) { return cui__hash(&seq, sizeof seq, c->id ^ 0x3D11Au); }
 
 /* Builds a laid out inline block: one painted node, a hit box per link piece. */
+static const char *md_link_url(cui_ctx *ui, const md_link *l) {
+    return l->www ? cui__frame_printf(ui, "http://%.*s", l->len, l->url) : cui__frame_strdup(ui, l->url, l->len);
+}
+
 static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cui_color fg, int align, float W) {
     cui_ctx *ui = c->ui;
     md_lay L;
@@ -709,7 +722,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         cui__tween(ui, &st[1], r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
         hover[k] = st[0]; focus[k] = st[1];
         const char *url = NULL;
-        if (r.hovered || r.clicked) url = lk->www ? cui__frame_printf(ui, "http://%.*s", lk->len, lk->url) : cui__frame_strdup(ui, lk->url, lk->len);
+        if (r.hovered || r.clicked) url = md_link_url(ui, lk);
         if (r.hovered) { cui__set_cursor(ui, CUI_CURSOR_HAND); c->res->hovered_link = url; }
         if (r.clicked) c->res->link = url;
         if (!lk->autolink) { ui->last_id = id; cui_tooltip(ui, r.hovered && url ? url : ""); }
@@ -910,6 +923,192 @@ static bool md_interrupts(md_line L) {
     md_marker m;
     if (md_list_marker(T, &m)) return !md_blank(md_skip(T, m.w)) && (!m.ordered || m.num == 1);
     return false;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Markdown source, for the markdown editor                                 */
+/* ------------------------------------------------------------------------ */
+
+void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out) {
+    if (n <= 0) return;
+    memset(out, CUI__MD_MARK, (size_t)n);
+    md_inline in = md_parse_inline(ui, s, n, false);
+    for (int k = 0; k < in.nruns; k++) {
+        const md_run *R = &in.runs[k];
+        if (R->style & MS_BREAK) continue;
+        memset(out + ((R->src ? R->src : R->p) - s), (R->style & 15) | (R->link >= 0 ? CUI__MD_LINK : 0), (size_t)(R->src ? R->src_len : R->len));
+    }
+    for (int i = 0; i < n;) {
+        if (!(out[i] & CUI__MD_MARK)) { i++; continue; }
+        int j = i;
+        while (j < n && (out[j] & CUI__MD_MARK)) j++;
+        uint8_t before = i > 0 ? out[i - 1] : 0, after = j < n ? out[j] : 0;
+        /* the backticks around code, with the spaces they set off */
+        for (int k = i; (before & CUI__MD_CODE) && k < j && (s[k] == '`' || (s[k] == ' ' && k == i)); k++) out[k] |= CUI__MD_CODE;
+        for (int k = j - 1; (after & CUI__MD_CODE) && k >= i && (s[k] == '`' || (s[k] == ' ' && k == j - 1)); k--) out[k] |= CUI__MD_CODE;
+        /* marks inside a styled span belong to it */
+        uint8_t around = before & after & (CUI__MD_STRONG | CUI__MD_EM | CUI__MD_STRIKE | CUI__MD_LINK);
+        for (int k = i; k < j; k++) out[k] |= around;
+        if (s[j - 1] == '\\' && j < n) out[j - 1] |= after & (CUI__MD_STRONG | CUI__MD_EM | CUI__MD_STRIKE | CUI__MD_LINK);   /* and an escape to its character */
+        i = j;
+    }
+}
+
+const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at) {
+    if (at < 0 || at >= n) return NULL;
+    md_inline in = md_parse_inline(ui, s, n, false);
+    const md_link *best = NULL;
+    for (int k = 0; k < in.nlinks; k++) {
+        const md_link *l = &in.links[k];
+        if (l->len > 0 && s + at >= l->from && s + at < l->to && (!best || l->to - l->from < best->to - best->from)) best = l;
+    }
+    return best ? md_link_url(ui, best) : NULL;
+}
+
+bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out) {
+    memset(out, 0, sizeof *out);
+    if (a < 0 || b > n) return false;
+    md_inline in = md_parse_inline(ui, s, n, false);
+    const md_link *best = NULL;
+    for (int k = 0; k < in.nlinks; k++) {
+        const md_link *l = &in.links[k];
+        bool around = a == b ? s + a > l->from && s + a < l->to : s + a >= l->from && s + b <= l->to;
+        if (!around) continue;
+        if (*l->from == '!') { out->image = true; out->from = (int)(l->from - s); out->to = (int)(l->to - s); }
+        else if ((*l->from == '[' || *l->from == '<') && (!best || l->to - l->from < best->to - best->from)) best = l;
+    }
+    if (!best) return false;
+    out->from = (int)(best->from - s); out->to = (int)(best->to - s);
+    bool text = !best->autolink && best->text_to > best->from + 1;
+    out->a = text ? out->from + 1 : best->len > 0 ? (int)(best->url - s) : out->to;
+    out->b = text ? (int)(best->text_to - s) : out->a + best->len;
+    return true;
+}
+
+bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b) {
+    md_inline in = md_parse_inline(ui, s, n, false);
+    for (int k = 0; k < in.nlinks; k++) if (*in.links[k].from != '!' && in.links[k].from < s + b && in.links[k].to > s + a) return true;
+    return false;
+}
+
+/* The > marks at the start of T, each with its space; what follows them. first: how far the first may be indented. */
+static md_line md_quotes(md_line T, int max, int first, int *depth) {
+    int b;
+    for (*depth = 0; *depth < max; ++*depth) {
+        if (md_indent(T, &b) >= (*depth ? 4 : first) || b >= T.len || T.s[b] != '>') break;
+        T = md_skip(T, b + 1);
+        if (T.len > 0 && T.s[0] == ' ') T = md_skip(T, 1);
+    }
+    return T;
+}
+
+/* How many of the open items a line indented by ind columns is in. */
+static int md_items_at(const cui__md_scan *st, int q, int ind) {
+    int n = st->items[q];
+    while (n > 0 && st->cols[q][n - 1] > ind) n--;
+    return n;
+}
+
+/* A list marker at the start of T, ind columns in: fills in the item and returns its text. */
+static md_line md_scan_item(cui__md_scan *st, cui__md_source_line *out, md_line T, const md_marker *m, int ind) {
+    out->list = true; out->ordered = m->ordered; out->ch = m->ch; out->num = m->num;
+    out->marker = T.off; out->marker_end = T.off + m->w;
+    md_line R = md_skip(T, m->w);
+    int bytes, sp = md_indent(R, &bytes);
+    bool empty = md_blank(R), apart = !empty && sp <= 4;   /* more than four spaces: code after one of them */
+    out->content_col = ind + m->w + (apart ? sp : 1);
+    R = md_skip(R, empty ? R.len : apart ? bytes : 1);
+    out->box = R.off;
+    if (R.len >= 3 && R.s[0] == '[' && R.s[2] == ']' && (R.s[1] == ' ' || R.s[1] == 'x' || R.s[1] == 'X') && (R.len == 3 || md_sp(R.s[3]))) {
+        out->task = true; out->checked = R.s[1] != ' ';
+        R = md_skip(R, 4);
+    }
+    int q = st->quote > 0;
+    if (st->items[q] < CUI_COUNTOF(st->cols[q])) st->items[q]++;
+    st->cols[q][st->items[q] - 1] = out->content_col;
+    st->para = false;
+    return R;
+}
+
+/* Which alert the first line of a quote makes of it, 0 when it is a plain one. */
+static uint8_t md_alert(md_line T) {
+    static const char *const names[] = { "[!note]", "[!tip]", "[!important]", "[!warning]", "[!caution]" };
+    T = md_trim(T);
+    for (int k = 0; k < CUI_COUNTOF(names); k++) {
+        int i = 0;
+        while (i < T.len && names[k][i] && cui__ascii_lower((unsigned char)T.s[i]) == names[k][i]) i++;
+        if (i == T.len && !names[k][i]) return (uint8_t)(k + 1);
+    }
+    return 0;
+}
+
+void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out) {
+    memset(out, 0, sizeof *out);
+    md_line L = { s, n, 0 }, T;
+    int depth, b;
+    if (st->fence) {
+        T = md_quotes(L, st->quote, 4, &depth);
+        if (depth == st->quote) {
+            bool close = md_fence_close(md_strip_cols(T, st->fence_col), st->fence, st->fence_len);
+            out->kind = close ? CUI__MDL_FENCE : CUI__MDL_CODE;
+            out->quote = (uint8_t)depth;
+            out->quote_end = out->content = out->text = T.off;
+            out->text_end = n;
+            out->indent = md_indent(T, NULL);
+            out->alert = st->alert;
+            if (close) st->fence = 0;
+            return;
+        }
+        st->fence = 0;   /* the quote it was in ended */
+    }
+    T = md_quotes(L, MD_MAX_DEPTH, 4 + (st->items[0] ? st->cols[0][st->items[0] - 1] : 0), &depth);
+    if (depth != st->quote) { st->items[1] = 0; st->para = false; }
+    if (depth > 0) st->items[0] = md_items_at(st, 0, md_indent(L, NULL));   /* a quote may be in an item, which goes on after it */
+    bool mark = depth == 1 && st->quote == 0 && !st->items[0] && md_indent(T, NULL) < 4 && (st->alert = md_alert(T)) != 0;   /* only a quote's first line */
+    if (depth == 0) st->alert = 0;
+    st->quote = depth;
+    out->alert = st->alert;
+    out->quote = (uint8_t)depth;
+    out->quote_end = out->content = out->text = T.off;
+    out->text_end = n;
+    if (mark) { out->kind = CUI__MDL_ALERT; return; }
+    if (md_blank(T)) { out->kind = CUI__MDL_BLANK; out->content = n; st->para = false; return; }
+
+    int ind = out->indent = md_indent(T, &b);
+    int q = depth > 0, in = md_items_at(st, q, ind);
+    bool in_list = st->items[q] > 0;
+    int rel = in ? ind - st->cols[q][in - 1] : in_list ? CUI_MIN(ind, 3) : ind;
+    if (rel >= 4 && !st->para) { out->kind = CUI__MDL_CODE; out->indented = true; return; }
+    T = md_skip(T, b);
+    /* a lone - or = is not taken for an underline: it may become a list item, and the line above would jump */
+    int setext = st->para && rel < 4 && (in || !in_list) && md_trim(T).len > 1 ? md_setext(T) : 0;
+    md_marker m;
+    bool was_para = st->para;
+    if (setext) { out->kind = CUI__MDL_UNDERLINE; out->level = (uint8_t)setext; st->para = false; return; }
+    if (rel < 4 && md_hrule(T)) { out->kind = CUI__MDL_RULE; st->para = false; st->items[q] = in; return; }
+    if (rel < 4 && md_list_marker(T, &m) && (!was_para || in_list || (!md_blank(md_skip(T, m.w)) && (!m.ordered || m.num == 1)))) {
+        st->items[q] = in;
+        T = md_scan_item(st, out, T, &m, ind);
+    } else if (!was_para) st->items[q] = in;
+    out->content = out->text = T.off;
+
+    int level, len;
+    char ch;
+    md_line C;
+    if (rel < 4 && md_atx(T, &level, &C)) {
+        out->kind = CUI__MDL_HEADING; out->level = (uint8_t)level;
+        out->text = C.len > 0 ? C.off : n; out->text_end = C.len > 0 ? C.off + C.len : n;
+        st->para = false;
+    } else if (rel < 4 && md_fence(T, &ch, &len, &C)) {
+        out->kind = CUI__MDL_FENCE;
+        out->lang = C.off; out->lang_len = C.len;
+        st->fence = ch; st->fence_len = len; st->fence_col = out->list ? out->content_col : ind;
+        st->para = false;
+    } else {
+        out->kind = CUI__MDL_TEXT;
+        out->starts = !st->para;
+        st->para = T.len > 0;
+    }
 }
 
 static int md_cells(md_line T, md_line *cells, int max) {

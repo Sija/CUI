@@ -1901,11 +1901,11 @@ CUI_API bool cui_file_picker_ex(cui_ctx *ui, const char *id, bool *open, char *o
 /* ------------------------------------------------------------------------ */
 
 /* Code block with syntax highlighting (lang: "c", "cpp", "js", "ts",
- * "python", "rust", "go", "json", "shell", "sql", "html", "xml", or "text" for none), line numbers, a title bar and a
+ * "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml", or "text" for none), line numbers, a title bar and a
  * copy button. Long lines scroll sideways. */
 typedef struct cui_code_opts {
     int _;
-    const char *lang;          /* "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml" or "text" (no colors); shown in the title bar */
+    const char *lang;          /* "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml" or "text" (no colors); shown in the title bar */
     const char *title;         /* e.g. a file name */
     bool line_numbers;         /* a column of line numbers on the left */
     int highlight_from, highlight_to;   /* 1 based line range to emphasize */
@@ -2026,7 +2026,7 @@ CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *resu
 typedef struct cui_text_mark { int start, end; int color; } cui_text_mark;
 typedef struct cui_code_editor_opts {
     int _;
-    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml"; "text" for none */
+    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml"; "text" for none */
     cui_size width;            /* default fill */
     float height;              /* default 320; negative fills the space */
     float size;                /* font size, default 13 */
@@ -2059,6 +2059,54 @@ CUI_API void cui_code_editor_select(cui_ctx *ui, const char *id, int anchor, int
 CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query);
 #ifndef __cplusplus
 #define cui_code_editor(ui, id, buf, cap, ...) cui_code_editor_ex((ui), (id), (buf), (cap), CUI__OPTS(cui_code_editor_opts, __VA_ARGS__))
+#endif
+
+/* ---- Markdown editor ---- */
+
+/* Markdown editor: the source of a markdown text, styled where it stands.
+ * You own the text: a NUL terminated buffer and its capacity, edited in place.
+ * It holds exactly what was typed, and is never rewritten.
+ *
+ *     static char note[64 * 1024] = "# Today\n\n- [ ] water the **fern**\n";
+ *     cui_markdown_editor_result r = cui_markdown_editor(ui, "note", note, sizeof note, .height = -1);
+ *     if (r.changed) save(note);
+ *
+ * Headings are larger, bold, italic, struck text, links and code look the
+ * part, fenced code is highlighted and a quote that begins with [!NOTE],
+ * [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an alert in its color.
+ * Front matter, YAML between two --- at the top, is highlighted too. The marks
+ * stay, in a quieter color. Lines wrap, those of a list item or a quote under
+ * its text. An edit that would not fit in the capacity is refused whole
+ * (r.refused). Keys when focused, on top of those of a text area: Ctrl+B,
+ * Ctrl+I and Ctrl+E make the selection or the word at the caret bold, italic
+ * or code, and plain again; Ctrl+Shift+X strikes it through, Ctrl+K makes it a
+ * link, and in a link leaves its text; Enter goes on with a list, a task list
+ * or a quote, and ends it on an empty item; Tab and Shift+Tab indent and
+ * outdent list items and code, and move the focus elsewhere, or after Esc.
+ * Ctrl+Click (or Click when read_only) on a link or an image reports where it
+ * goes in `clicked_link`. `.toolbar` adds buttons for these and for headings,
+ * lists and quotes. On a Mac it is Cmd for Ctrl. */
+typedef struct cui_markdown_editor_opts {
+    int _;
+    cui_size width;            /* default fill */
+    float height;              /* default 320; negative fills the space */
+    float size;                /* size of the body text, default the theme's `text_body` */
+    bool read_only;            /* keeps selection and copy, refuses every edit */
+    bool autofocus;
+    bool toolbar;              /* buttons for headings, styles, links, lists, quotes and undo above the text */
+    const char *placeholder;   /* shown while the text is empty */
+} cui_markdown_editor_opts;
+typedef struct cui_markdown_editor_result {
+    bool changed;              /* the text changed this frame */
+    bool refused;              /* an edit did not fit in the capacity and was dropped */
+    bool focused;
+    int cursor, anchor;        /* caret and the other end of the selection, byte offsets */
+    int length;                /* bytes of text */
+    const char *clicked_link;  /* address or path of a link or image clicked this frame, as written, or NULL; frame memory */
+} cui_markdown_editor_result;
+CUI_API cui_markdown_editor_result cui_markdown_editor_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_markdown_editor_opts *opts);
+#ifndef __cplusplus
+#define cui_markdown_editor(ui, id, buf, cap, ...) cui_markdown_editor_ex((ui), (id), (buf), (cap), CUI__OPTS(cui_markdown_editor_opts, __VA_ARGS__))
 #endif
 
 /* ---- Rich text (WYSIWYG HTML) editor ---- */

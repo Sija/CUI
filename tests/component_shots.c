@@ -1463,6 +1463,39 @@ SCENE(code_editor_text) {
     static char text[] = "build:\n\tcc -o app main.c\n\nnotes:\n    spaces work too\n\t\ttwo tab stops\n";
     cui_code_editor(ui, "plain-editor", text, sizeof text, .lang = "text", .read_only = true, .height = 220);
 }
+static void body_markdown_editor(cui_ctx *ui) {
+    static char text[2048] =
+        "---\n"
+        "title: Trip to the coast\n"
+        "date: 2027-06-04\n"
+        "---\n"
+        "\n"
+        "# Trip to the coast\n"
+        "\n"
+        "Leave on **Friday**, *before* the traffic. The ~~old~~ new timetable is on [the railway's site](https://example.com).\n"
+        "\n"
+        "- [x] book the room by the harbour, the one with the blue door and the view over the boats\n"
+        "- [ ] ask about `late check-in`\n"
+        "   1. call after six\n"
+        "\n"
+        "> [!WARNING]\n"
+        "> The ferry does not run in strong wind.\n"
+        "\n"
+        "---\n"
+        "\n"
+        "```python\n"
+        "def cost(days, per_day=42):  # euros\n"
+        "    return days * per_day\n"
+        "```\n";
+    cui_markdown_editor(ui, "markdown-editor", text, sizeof text, .height = 602, .toolbar = true, .placeholder = "Write a note");
+}
+/* With a click in the bold word, so its button is on. */
+static void scene_markdown_editor(cui_ctx *ui, int f) {
+    if (f >= 0) { frame_wrap(ui, body_markdown_editor); return; }
+    if (f == -5) cui_input_mouse_move(ui, 133, 254);
+    if (f == -7 || f == -8) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, f == -7);
+    if (f == -10) cui_input_mouse_move(ui, 540, 2);
+}
 SCENE(rich_editor) {
     static char html[4096] =
         "<h1>Release 1.5</h1>\n"
@@ -4958,6 +4991,7 @@ int main(int argc, char **argv) {
         { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
+        { "markdown-editor", scene_markdown_editor, 560, 642, true },
         { "rich-editor", scene_rich_editor, 760, 430, true },
         { "diff-view", scene_diff_view, 900, 480, true },
         { "inspector", scene_inspector, 520, 640, true }, { "log-console", scene_log_console, 820, 440, true }, { "terminal", scene_terminal, 820, 420, true }, { "emoji-picker", scene_emoji_picker, 720, 470, true }, { "chat", scene_chat, 560, 440, true },
