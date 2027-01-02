@@ -443,6 +443,8 @@ static void cui__em_morx_run(const uint8_t *t, uint32_t L, uint64_t stx, int typ
     }
 }
 
+static void cui__em_flip(int *g, int n) { for (int i = 0; i < n / 2; i++) { int x = g[i]; g[i] = g[n - 1 - i]; g[n - 1 - i] = x; } }
+
 /* the same as cui__em_gsub for a font with Apple's tables */
 static int cui__em_morx(const cui__emoji *e, int *g, int n) {
     const uint8_t *t = e->morx;
@@ -453,11 +455,17 @@ static int cui__em_morx(const cui__emoji *e, int *g, int n) {
         if (size < 16) break;
         uint64_t end = CUI_MIN(chain + size, (uint64_t)L), sub = chain + 16 + (uint64_t)CUI__T32(t, L, chain + 8) * 12;
         for (uint32_t j = 0; j < subs && sub + 12 <= end; j++) {
-            int type = (int)(CUI__T32(t, L, sub + 4) & 0xFF);
+            uint32_t cover = CUI__T32(t, L, sub + 4);
+            int type = (int)(cover & 0xFF);
+            bool vertical = (cover & 0xA0000000u) == 0x80000000u, back = (cover & 0x40000000) != 0;   /* only for vertical text; from the last glyph to the first */
             uint32_t len = CUI__T32(t, L, sub), lim = (uint32_t)CUI_MIN(sub + len, end);   /* a subtable reads only itself */
             if (len < 12) break;
-            if (!(CUI__T32(t, L, sub + 8) & on)) {}
-            else if (type == 1 || type == 2) cui__em_morx_run(t, lim, sub + 12, type, g, n);
+            if (!(CUI__T32(t, L, sub + 8) & on) || vertical) {}
+            else if (type == 1 || type == 2) {
+                if (back) cui__em_flip(g, n);
+                cui__em_morx_run(t, lim, sub + 12, type, g, n);
+                if (back) cui__em_flip(g, n);
+            }
             else if (type == 4) for (int i = 0, v; i < n; i++) if ((v = cui__em_aat(t, lim, sub + 12, g[i])) >= 0) g[i] = v;
             sub += len;
         }
