@@ -449,19 +449,18 @@ static int cui__em_morx(const cui__emoji *e, int *g, int n) {
     uint32_t L = e->morx_len, chains = CUI__T32(t, L, 4);
     uint64_t chain = 8;
     for (uint32_t k = 0; k < chains && chain < L; k++) {
-        uint32_t on = CUI__T32(t, L, chain), subs = CUI__T32(t, L, chain + 12);
-        uint64_t sub = chain + 16 + (uint64_t)CUI__T32(t, L, chain + 8) * 12;
-        for (uint32_t j = 0; j < subs && sub < L; j++) {
-            int type = (int)(CUI__T32(t, L, sub + 4) & 0xFF);
-            uint32_t size = CUI__T32(t, L, sub);
-            if (!(CUI__T32(t, L, sub + 8) & on)) {}
-            else if (type == 1 || type == 2) cui__em_morx_run(t, L, sub + 12, type, g, n);
-            else if (type == 4) for (int i = 0, v; i < n; i++) if ((v = cui__em_aat(t, L, sub + 12, g[i])) >= 0) g[i] = v;
-            if (size < 12) break;
-            sub += size;
-        }
-        uint32_t size = CUI__T32(t, L, chain + 4);
+        uint32_t on = CUI__T32(t, L, chain), size = CUI__T32(t, L, chain + 4), subs = CUI__T32(t, L, chain + 12);
         if (size < 16) break;
+        uint64_t end = CUI_MIN(chain + size, (uint64_t)L), sub = chain + 16 + (uint64_t)CUI__T32(t, L, chain + 8) * 12;
+        for (uint32_t j = 0; j < subs && sub + 12 <= end; j++) {
+            int type = (int)(CUI__T32(t, L, sub + 4) & 0xFF);
+            uint32_t len = CUI__T32(t, L, sub), lim = (uint32_t)CUI_MIN(sub + len, end);   /* a subtable reads only itself */
+            if (len < 12) break;
+            if (!(CUI__T32(t, L, sub + 8) & on)) {}
+            else if (type == 1 || type == 2) cui__em_morx_run(t, lim, sub + 12, type, g, n);
+            else if (type == 4) for (int i = 0, v; i < n; i++) if ((v = cui__em_aat(t, lim, sub + 12, g[i])) >= 0) g[i] = v;
+            sub += len;
+        }
         chain += size;
     }
     int m = 0;

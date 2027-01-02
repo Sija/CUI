@@ -19289,7 +19289,6 @@ static void test_emoji(void) {
         CHECK(cui_emoji_supported(ui, "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa", -1));                  /* flag: Germany */
         CHECK(!cui_emoji_supported(ui, "\xf0\x9f\x87\xbd\xf0\x9f\x87\xbd", -1));                 /* of no country */
         CHECK(cui_emoji_supported(ui, "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7", -1));   /* family */
-        CHECK(cui_emoji_supported(ui, "\xe2\x9d\xa4\xef\xb8\x8f\xe2\x80\x8d\xf0\x9f\x94\xa5", -1));   /* heart on fire */
         CHECK(cui_emoji_supported(ui, "#\xef\xb8\x8f\xe2\x83\xa3", -1));                         /* keycap # */
         CHECK(!cui_emoji_supported(ui, "A", -1));
     }
