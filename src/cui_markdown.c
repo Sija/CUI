@@ -717,7 +717,7 @@ static uint32_t md_name_cp(uint32_t c) {
 static cui__md_title md_name(cui_ctx *ui, cui__md_title t) {
     md_inline in = md_parse_inline(ui, t.s, t.n, false, false);
     md_split_html(ui, &in, t.s, t.n, t.n, false);
-    char *out = cui__frame_alloc(ui, (size_t)t.n * 2 + 8);
+    char *out = cui__frame_alloc(ui, (size_t)t.n * 3 + 1);   /* a byte that is no UTF-8 becomes U+FFFD, which has three */
     int o = 0;
     for (int k = 0; k < in.nruns; k++) {
         const md_run *R = &in.runs[k];
@@ -732,6 +732,12 @@ static cui__md_title md_name(cui_ctx *ui, cui__md_title t) {
 }
 
 static int md_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
+
+/* Which of the first n names is this one, or -1. */
+static int md_named(const cui__md_title *names, int n, cui__md_title name) {
+    for (int q = 0; q < n; q++) if (names[q].n == name.n && !memcmp(names[q].s, name.s, (size_t)name.n)) return q;
+    return -1;
+}
 
 int cui__md_anchor(cui_ctx *ui, const char *link, const cui__md_title *titles, int n) {
     if (*link++ != '#') return -1;
@@ -748,14 +754,16 @@ int cui__md_anchor(cui_ctx *ui, const char *link, const cui__md_title *titles, i
         w += cui__utf8_encode(md_lower_cp(c), want + w);
     }
     cui__md_title *names = cui__frame_alloc(ui, sizeof *names * (size_t)(n + 1));
+    int *used = cui__frame_alloc(ui, sizeof *used * (size_t)(n + 1));   /* the last number that was tried behind each name */
     for (int k = 0; k < n; k++) {
-        names[k] = md_name(ui, titles[k]);
-        int nl = names[k].n, same = 0;
-        if (nl == 0 || w < nl || memcmp(want, names[k].s, (size_t)nl)) continue;
-        for (int q = 0; q < k; q++) same += names[q].n == nl && !memcmp(names[q].s, names[k].s, (size_t)nl);
-        char tail[16] = "";
-        if (same) snprintf(tail, sizeof tail, "-%d", same);   /* the second one of a name is name-1 */
-        if (w - nl == (int)strlen(tail) && !memcmp(want + nl, tail, (size_t)(w - nl))) return k;
+        const cui__md_title name = names[k] = md_name(ui, titles[k]);
+        used[k] = 0;
+        if (name.n == 0) continue;
+        for (int q = md_named(names, k, name), at = q; at >= 0; at = md_named(names, k, names[k])) {   /* the second one of a name is name-1, or the next that is free */
+            char *t = cui__frame_printf(ui, "%.*s-%d", name.n, name.s, ++used[q]);
+            names[k] = (cui__md_title){ t, (int)strlen(t) };
+        }
+        if (names[k].n == w && !memcmp(want, names[k].s, (size_t)w)) return k;
     }
     return w == 0 || (w == 3 && !memcmp(want, "top", 3)) ? n : -1;
 }

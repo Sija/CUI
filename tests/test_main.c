@@ -17964,6 +17964,9 @@ static void test_markdown_anchors(void) {
         { "#in", "- <details>\n  <details>\n\n  In\n  ---" GAP GAP, 1 },
         { "#x-1", "<details>\n\n# X" GAP "</details>\n\n# X" GAP, -2 },   /* counted, and it stays closed */
         { "#nope", "<details>\n\n```\n# Nope\n```\n</details>", -1 },
+        { "#a-2", "# A" GAP "# A-1" GAP "# A" GAP, 3 },                                     /* a-1 is taken */
+        { "#a-1", "# A" GAP "# A-1" GAP "# A" GAP, 2 },
+        { "#x", "# \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" GAP "# X" GAP, 2 },
         { "#nope", "# X" GAP, -1 },
         { "#x%", "# X" GAP, -1 },
         { "a#x", "# X" GAP, -1 },
