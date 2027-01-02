@@ -17196,6 +17196,16 @@ static void test_markdown_editor_keys(void) {
         CHECK(c.any_refused && !c.any_changed && mde_is(&c, "8. a|\n9. b"));
         key(ui, build_mde, &c, CUI_KEY_Z, P | S);
         CHECK(strcmp(c.buf, was) == 0);
+        /* two in one frame are refused both, and what can be redone stays */
+        type(ui, build_mde, &c, "!");
+        CHECK(mde_is(&c, "8. a!|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P);
+        c.any_refused = c.any_changed = false;
+        for (int i = 0; i < 2; i++) { cui_input_key(ui, CUI_KEY_ENTER, true, 0); cui_input_key(ui, CUI_KEY_ENTER, false, 0); }
+        run(ui, build_mde, &c, 1);
+        CHECK(c.any_refused && !c.any_changed && mde_is(&c, "8. a|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P | S);
+        CHECK(mde_is(&c, "8. a!|\n9. b"));
     }
     cui_destroy(ui);
 }

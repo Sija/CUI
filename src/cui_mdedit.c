@@ -75,6 +75,7 @@ typedef struct {
     int mods; bool shift, prim, word_mod, line_mod;
     cui_interact in;
     bool changed, refused, reveal;
+    bool joined;                /* between cui__mde_begin and cui__mde_end */
     bool full;                  /* an edit did not fit */
     const char *clicked_link;
 } cui__mde;
@@ -464,7 +465,7 @@ static bool cui__mde_replace(cui__mde *E, int a, int b, const char *t, int n, in
     if ((size_t)(E->len - (b - a) + m) + 1 > E->cap) { E->full = true; E->refused |= kind != 0; return false; }
     if (m == 0 && b == a) return false;
     cui_edit_state *e = &E->st->ed;
-    if (kind) cui__edit_undo_push(E->ui, e, E->buf, kind);
+    if (kind && !E->joined) cui__edit_undo_push(E->ui, e, E->buf, kind);
     cui__edit_delete(E->buf, &E->len, a, b);
     int got = cui__edit_insert(E->buf, &E->len, E->cap, a, t, n);
     e->cursor = e->anchor = e->last_cursor = a + got;
@@ -476,24 +477,31 @@ static bool cui__mde_replace(cui__mde *E, int a, int b, const char *t, int n, in
 }
 
 /* For an edit in two steps, where the second may not fit: what was there before the first. */
-typedef struct { int cursor, anchor; bool changed; } cui__mde_before;
+typedef struct { const char *text; int len, cursor, anchor; float pref_x; bool eol, changed; } cui__mde_before;
 static cui__mde_before cui__mde_begin(cui__mde *E) {
     E->full = false;
-    return (cui__mde_before){ E->st->ed.cursor, E->st->ed.anchor, E->changed };
+    E->joined = true;
+    return (cui__mde_before){ cui__frame_strdup(E->ui, E->buf, E->len), E->len, E->st->ed.cursor, E->st->ed.anchor, E->st->pref_x, E->st->eol, E->changed };
 }
-/* Takes the first step back when the second did not fit, so the edit is refused whole. */
-static void cui__mde_end(cui__mde *E, cui__mde_before was) {
+/* done: the first step was. When the second did not fit, the first is taken back and the edit is refused
+ * whole; the history gets an entry only now, so that a refused edit leaves what can be redone alone. */
+static void cui__mde_end(cui__mde *E, cui__mde_before was, bool done) {
     cui_edit_state *e = &E->st->ed;
-    if (!E->full || E->refused || e->undo_pos <= 0) return;
-    char *text = e->undo[--e->undo_pos];
-    e->undo_count = e->undo_pos;
-    e->undo[e->undo_pos] = NULL;
-    E->len = (int)strlen(text);
-    memcpy(E->buf, text, (size_t)E->len + 1);
-    cui__free(E->ui, text);
+    E->joined = false;
+    if (!done) return;
+    if (!E->full) {
+        int cursor = e->cursor;
+        e->cursor = was.cursor;   /* where undoing puts it */
+        cui__edit_undo_push(E->ui, e, was.text, 3);
+        e->cursor = cursor;
+        return;
+    }
+    E->len = was.len;
+    memcpy(E->buf, was.text, (size_t)was.len + 1);
     e->cursor = e->last_cursor = was.cursor;
     e->anchor = was.anchor;
-    e->last_edit = 0;
+    E->st->pref_x = was.pref_x;
+    E->st->eol = was.eol;
     E->changed = was.changed;
     E->refused = true;
     cui__mde_update(E);
@@ -1033,8 +1041,9 @@ static void cui__mde_newline(cui__mde *E) {
         }
     }
     cui__mde_before was = cui__mde_begin(E);
-    if (cui__mde_replace(E, s0, s1, t, n, 3) && count) cui__mde_renumber(E, k + 1, -1);
-    cui__mde_end(E, was);
+    bool done = cui__mde_replace(E, s0, s1, t, n, 3);
+    if (done && count) cui__mde_renumber(E, k + 1, -1);
+    cui__mde_end(E, was, done);
     e->last_edit = 0;
 }
 
@@ -1091,8 +1100,9 @@ static void cui__mde_indent(cui__mde *E, int use, bool out) {
     }
     cui__mde_out_at(&w, b);
     cui__mde_before was = cui__mde_begin(E);
-    if (cui__mde_out_done(E, &w, a, b, 3) && use == 1) cui__mde_renumber(E, k0, k1);
-    cui__mde_end(E, was);
+    bool done = cui__mde_out_done(E, &w, a, b, 3);
+    if (done && use == 1) cui__mde_renumber(E, k0, k1);
+    cui__mde_end(E, was, done);
     E->st->ed.last_edit = 0;
 }
 
@@ -1190,8 +1200,9 @@ static void cui__mde_list(cui__mde *E, cui__mde_list_kind want) {
 #undef CUI__MDE_TAKES
     cui__mde_out_at(&w, b);
     cui__mde_before was = cui__mde_begin(E);
-    if (cui__mde_out_done(E, &w, a, b, 3)) cui__mde_renumber(E, k0, -1);
-    cui__mde_end(E, was);
+    bool done = cui__mde_out_done(E, &w, a, b, 3);
+    if (done) cui__mde_renumber(E, k0, -1);
+    cui__mde_end(E, was, done);
 }
 
 /* Puts the selected lines in a quote, or takes them out of it when all of them are in one. */
