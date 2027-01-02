@@ -2491,15 +2491,6 @@ static bool cui__mde_tool(cui__mde *E, const char *icon, const char *name, cui_k
     return hit;
 }
 
-/* The same with a struck letter for an icon; it has none in the menu of a toolbar that is too narrow. */
-static bool cui__mde_struck_tool(cui__mde *E, const char *letter, const char *name, cui_key_combo keys, bool on, bool off) {
-    cui_ctx *ui = E->ui;
-    int nodes = ui->node_count;
-    bool hit = cui__mde_tool(E, "", name, keys, on, off);
-    if (ui->node_count > nodes) cui__letter_on(ui, ui->last_node, letter, 13.5f, true, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
-    return hit;
-}
-
 /* Plain text and the levels of headings, under the first button. */
 static void cui__mde_heading_menu(cui__mde *E, cui_id menu, cui_id anchor, int level) {
     static const char *const names[] = { "Text", "Heading 1", "Heading 2", "Heading 3", "Heading 4" };
@@ -2542,7 +2533,7 @@ static void cui__mde_toolbar(cui__mde *E) {
     cui_toolbar_separator(ui);
     if (cui__mde_tool(E, CUI_ICON_BOLD, "Bold", (cui_key_combo){ P, CUI_KEY_B }, (on & CUI__MD_STRONG) != 0, off)) cui__mde_toggle(E, CUI__MD_STRONG, "**");
     if (cui__mde_tool(E, CUI_ICON_ITALIC, "Italic", (cui_key_combo){ P, CUI_KEY_I }, (on & CUI__MD_EM) != 0, off)) cui__mde_toggle(E, CUI__MD_EM, "*");
-    if (cui__mde_struck_tool(E, "S", "Strikethrough", (cui_key_combo){ P | CUI_MOD_SHIFT, CUI_KEY_X }, (on & CUI__MD_STRIKE) != 0, off)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
+    if (cui__mde_tool(E, CUI_ICON_STRIKETHROUGH, "Strikethrough", (cui_key_combo){ P | CUI_MOD_SHIFT, CUI_KEY_X }, (on & CUI__MD_STRIKE) != 0, off)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
     if (cui__mde_tool(E, CUI_ICON_CODE, "Code", (cui_key_combo){ P, CUI_KEY_E }, (on & CUI__MD_CODE) != 0, off)) cui__mde_toggle(E, CUI__MD_CODE, "`");
     if (cui__mde_tool(E, CUI_ICON_LINK, "Link", (cui_key_combo){ P, CUI_KEY_K }, in_link, off || no_link)) cui__mde_link(E);
     cui_toolbar_separator(ui);

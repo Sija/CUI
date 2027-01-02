@@ -42,7 +42,7 @@ award thumbs-up thumbs-down smile at-sign hash percent paperclip printer scissor
 file-text notebook-pen square-pen badge-check circle-user user-plus key-round fingerprint
 bug rocket target compass history archive circle square-check square
 skip-back skip-forward shuffle repeat radio audio-lines lightbulb text-quote
-list-ordered list-todo
+list-ordered list-todo strikethrough
 """.split()
 
 

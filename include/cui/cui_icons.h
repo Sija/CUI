@@ -177,5 +177,6 @@
 #define CUI_ICON_TEXT_QUOTE               "\xee\x92\x9e"
 #define CUI_ICON_LIST_ORDERED             "\xee\x87\x91"
 #define CUI_ICON_LIST_TODO                "\xee\x93\x83"
+#define CUI_ICON_STRIKETHROUGH            "\xee\x85\xb7"
 
 #endif /* CUI_ICONS_H */

@@ -2760,30 +2760,6 @@ static void rt_paint_body(cui_ctx *ui, cui_node *n, void *data) {
     cui_pop_clip(ui);
 }
 
-typedef struct { int anchor; const char *letter; float size; bool struck; cui_color c; } rt_letter;
-
-static void rt_paint_letter(cui_ctx *ui, cui_node *n, void *data) {
-    (void)n;
-    rt_letter *g = data;
-    const cui_node *a = &ui->nodes[g->anchor];
-    cui_color c = g->c;
-    c.a = (uint8_t)(c.a * a->opacity);
-    float cx = a->rect.x + a->rect.w * 0.5f, cy = a->rect.y + a->rect.h * 0.5f;
-    cui__draw_text_at(ui, CUI_FONT_MEDIUM, g->size, cx, cy, CUI__AT_CENTER, c, g->letter, false);
-    if (g->struck) cui_draw_rect(ui, (cui_rect){ cx - 6.0f, cy - 0.5f, 12.0f, 1.4f }, CUI_CORNERS(0.5f), c);
-}
-
-void cui__letter_on(cui_ctx *ui, int anchor, const char *letter, float size, bool struck, cui_color c) {
-    int m = cui__absolute(ui, 0, 0, 0, 0, 0);
-    ui->nodes[m].abs_anchor = anchor;
-    ui->nodes[m].flags |= CUI_NF_OVERLAY;
-    rt_letter *g = CUI_PAINT_DATA(ui, rt_letter);
-    *g = (rt_letter){ anchor, letter, size, struck, c };
-    ui->nodes[m].paint = rt_paint_letter;
-    ui->nodes[m].paint_data = g;
-    ui->last_node = anchor;
-}
-
 /* ------------------------------------------------------------------------ */
 /* Frame context & phases                                                   */
 /* ------------------------------------------------------------------------ */
@@ -3167,12 +3143,8 @@ static void rt_build_toolbar(rt_frame *F) {
     if (rt_tb_icon_btn(ui, "under", CUI_ICON_UNDERLINE, (cur_m.flags & RT_M_UNDERLINE) != 0, dis, "Underline", rt_key_label(ui, CUI_MOD_PRIMARY, CUI_KEY_U))) {
         rt_begin_edit(F, 3); if (rt_toggle_flag(st, RT_M_UNDERLINE)) rt_commit(F); ui->focus = F->body_id;
     }
-    {
-        bool on = (cur_m.flags & RT_M_STRIKE) != 0;
-        if (rt_tb_icon_btn(ui, "strike", "", on, dis, "Strikethrough", rt_key_label(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_X))) {
-            rt_begin_edit(F, 3); if (rt_toggle_flag(st, RT_M_STRIKE)) rt_commit(F); ui->focus = F->body_id;
-        }
-        cui__letter_on(ui, ui->last_node, "S", 13.5f, true, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
+    if (rt_tb_icon_btn(ui, "strike", CUI_ICON_STRIKETHROUGH, (cur_m.flags & RT_M_STRIKE) != 0, dis, "Strikethrough", rt_key_label(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_X))) {
+        rt_begin_edit(F, 3); if (rt_toggle_flag(st, RT_M_STRIKE)) rt_commit(F); ui->focus = F->body_id;
     }
     if (rt_tb_icon_btn(ui, "code", CUI_ICON_CODE, (cur_m.flags & RT_M_CODE) != 0, dis, "Inline code", rt_key_label(ui, CUI_MOD_PRIMARY, CUI_KEY_E))) {
         rt_begin_edit(F, 3); if (rt_toggle_flag(st, RT_M_CODE)) rt_commit(F); ui->focus = F->body_id;

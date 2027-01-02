@@ -1097,9 +1097,6 @@ int cui__edit_word_right(const char *s, int len, int pos);
 /* A scrollbar's thumb in a code or markdown editor: where it starts and how long it is. */
 void cui__ed_thumb(float track, double view, double max, double pos, float *at, float *len);
 
-/* A letter in place of an icon that the icon font does not have, over the button `anchor`, moved down by dy; struck: with a line through it (cui_richtext.c). */
-void cui__letter_on(cui_ctx *ui, int anchor, const char *letter, float size, bool struck, cui_color c);
-
 /* ---- markdown source (cui_markdown.c): the markdown view's rules, for the editor that styles the source in place ---- */
 enum { CUI__MD_STRONG = 1, CUI__MD_EM = 2, CUI__MD_STRIKE = 4, CUI__MD_CODE = 8, CUI__MD_LINK = 16, CUI__MD_MARK = 32 };
 /* One style per byte of the paragraph s[0..n). CUI__MD_MARK is syntax that the view leaves out: **, `, ](url). */
