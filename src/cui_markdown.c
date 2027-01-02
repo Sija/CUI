@@ -1782,6 +1782,115 @@ int cui__md_row_cells(const char *s, int n, cui__md_row *row) {
     return row->n;
 }
 
+/* ---- a block line by line ---- */
+
+/* Where a line stands among the blocks around it, as md_blocks will have it, without building them. Zero at the start. */
+typedef struct {
+    struct { int ind, col; } in[MD_MAX_DEPTH + 1];   /* the quotes (col 0) and list items it is in; of these the columns of the marker and the text */
+    int depth, flen, strip;
+    char fence;                 /* in a fenced code block */
+    bool para, comment;         /* in a paragraph, in a comment that is a block */
+    bool begins, indented;      /* of the last line: it begins its paragraph; it is code by its indentation */
+    bool html;                  /* behind a tag of details up to an empty line, where indented text is no code: strip, -1 not known yet */
+} md_walk;
+
+/* Whether a comment ends behind the offset off. */
+static bool md_comment_ends(md_ctx *c, int off) {
+    if (c->comments_end < 0)
+        for (c->comments_end = c->len; c->comments_end > 0; c->comments_end--)
+            if (c->comments_end >= 3 && !memcmp(c->src + c->comments_end - 3, "-->", 3)) break;
+    return off < c->comments_end;
+}
+
+/* Takes the next line. Returns what it is: BK_PARA, BK_HEADING (# or the line below its text), BK_CODE, BK_HR, BK_DETAILS for
+ * its tags and BK_NONE when it is empty or a comment. *out is the line without the marks of what it is in. */
+static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
+    md_line T = L, C;
+    md_marker m;
+    int k = 0, b, ind, level;
+    W->begins = W->indented = false;
+    for (; k < W->depth; k++) {
+        ind = md_indent(T, &b);
+        if (!W->in[k].col) {
+            if (ind >= 4 || b >= T.len || T.s[b] != '>') break;
+            T = md_skip(T, b + 1);
+            if (T.len > 0 && md_sp(T.s[0])) T = md_skip(T, 1);
+        } else if (ind >= W->in[k].col) T = md_strip_cols(T, W->in[k].col);
+        else if (md_blank(T) || (ind > W->in[k].ind && ind < W->in[k].ind + 4 && md_list_marker(md_skip(T, b), &m))) T = md_skip(T, b);
+        else break;
+    }
+    *out = T;
+    if (k < W->depth) {
+        md_line R = md_skip(T, md_indent_bytes(T));
+        if (W->para && !md_blank(T) && !md_interrupts(T) && !(W->in[k].col && md_list_marker(R, &m))) {   /* a paragraph goes on without the marks */
+            *out = R;
+            if (md_indent(T, NULL) >= 4 || !md_setext(T)) return BK_PARA;
+            W->para = false;
+            return BK_HEADING;
+        }
+        W->depth = k;
+        W->para = W->comment = W->html = false;
+        W->fence = 0;
+    }
+    if (md_blank(T)) W->html = false;
+    else if (W->html) {
+        if (W->strip < 0) W->strip = md_indent(T, NULL);
+        T = md_strip_cols(T, W->strip);
+    }
+    if (W->fence) {
+        if (md_fence_close(T, W->fence, W->flen)) W->fence = 0;
+        return BK_CODE;
+    }
+    if (W->comment) { W->comment = md_comment_end(T.s, T.len, 0) < 0; return BK_NONE; }
+    if (md_blank(T)) { W->para = false; return BK_NONE; }
+    for (;;) {
+        ind = md_indent(T, &b);
+        *out = md_skip(T, b);
+        if (W->depth == CUI_COUNTOF(W->in)) break;   /* too deep: text */
+        if (ind >= 4 && W->para) return BK_PARA;
+        if (ind >= 4) { W->indented = true; return BK_CODE; }
+        T = *out;
+        if (W->para && md_setext(T)) { W->para = false; return BK_HEADING; }
+        if (T.s[0] == '>') {
+            W->in[W->depth].ind = W->in[W->depth].col = 0;
+            T = md_skip(T, 1);
+            if (T.len > 0 && md_sp(T.s[0])) T = md_skip(T, 1);
+        } else if (!md_hrule(T) && md_list_marker(T, &m) && !(W->para && !md_interrupts(T))) {
+            T = md_skip(T, m.w);
+            int sp = md_indent(T, &b);
+            bool apart = !md_blank(T) && sp <= 4;
+            W->in[W->depth].ind = ind;
+            W->in[W->depth].col = ind + m.w + (apart ? sp : 1);
+            T = md_skip(T, apart ? b : 1);
+        } else break;
+        W->depth++;
+        W->para = W->html = false;
+        *out = T;
+        if (md_blank(T)) return BK_NONE;
+    }
+    T = *out;
+    const bool para = W->para, deep = W->depth == CUI_COUNTOF(W->in);
+    W->para = false;
+    if (!deep && md_fence(T, &W->fence, &W->flen, &C)) return BK_CODE;
+    W->fence = 0;
+    if (!deep && md_atx(T, &level, &C)) return BK_HEADING;
+    if (!deep && md_hrule(T)) return BK_HR;
+    if (!deep && md_comment_open(T) && (c->streaming || md_comment_ends(c, T.off + 4))) {
+        W->comment = md_comment_end(T.s, T.len, 2) < 0;
+        return BK_NONE;
+    }
+    bool closing, comment = false;
+    const int details = md_tag_at(T, 0, "details", 0, &closing, &comment);
+    if (details == 0 || (details > 0 && closing) || md_tag_at(T, 0, "summary", 0, &closing, &comment) == 0) {
+        W->html = details < 0 || !closing;
+        W->strip = -1;
+        return BK_DETAILS;
+    }
+    W->begins = !para;
+    W->para = true;
+    return BK_PARA;
+}
+
 static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b);
 
 static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, float *nat) {
@@ -1815,17 +1924,21 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         it->first = R;
         it->start = j;
         int last = j;
+        md_walk W = { 0 };
+        md_line in;
+        md_walk_line(c, &W, R, &in);
         j++;
         while (j < n) {
-            if (md_blank(L[j])) { j++; continue; }
+            if (md_blank(L[j])) { md_walk_line(c, &W, md_skip(L[j], L[j].len), &in); j++; continue; }
             int ib, indj = md_indent(L[j], &ib);
             md_line Tj = md_skip(L[j], ib);
             md_marker mj;
             bool marker = indj < 4 + ind && md_list_marker(Tj, &mj);
             if (indj >= it->content_col) {}
             else if (marker && indj > ind) {}                 /* nested a little short of the content column */
-            else if (j == last + 1 && !md_interrupts(L[j]) && !marker) {}   /* lazy continuation */
+            else if (W.para && !md_interrupts(L[j]) && !marker) {}   /* lazy continuation */
             else break;
+            md_walk_line(c, &W, md_strip_cols(L[j], CUI_MIN(indj, it->content_col)), &in);
             last = j;
             j++;
         }
@@ -1934,7 +2047,8 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     bool held = false;
     md_line *sub = cui__frame_alloc(ui, sizeof(md_line) * (size_t)(n - i));
     int count = 0, j = i;
-    bool prev_text = false;
+    md_walk W = { 0 };
+    md_line in;
     while (j < n) {
         int bytes, ind = md_indent(L[j], &bytes);
         md_line T = md_skip(L[j], bytes);
@@ -1945,9 +2059,8 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
                 alert = md_alert(T, &held);
                 held = held && md_open_line(c, L[j]);
             }
-            if (!(j == i && (alert || held))) sub[count++] = T;
-            prev_text = !md_blank(T) && !(j == i && alert);
-        } else if (prev_text && !md_blank(L[j]) && !md_interrupts(L[j])) {
+            if (!(j == i && (alert || held))) { sub[count++] = T; md_walk_line(c, &W, T, &in); }
+        } else if (W.para && !md_blank(L[j]) && !md_interrupts(L[j])) {
             sub[count++] = L[j];   /* lazy continuation of a quoted paragraph */
         } else break;
         j++;
@@ -2108,44 +2221,23 @@ static void md_mark_end(md_ctx *c, md_mark *top, md_line last, const md_line *re
 
 typedef struct { cui__fold_state f; bool open, given; } md_fold;   /* given: how the text has it */
 
-/* A line without the marks of the quotes and lists that it is in; *marked: whether it had any. */
-static md_line md_inner(md_line T, bool *marked) {
-    md_marker m;
-    for (*marked = false;; *marked = true) {
-        T = md_skip(T, md_indent_bytes(T));
-        if (T.len > 0 && T.s[0] == '>') T = md_skip(T, 1);
-        else if (!md_hrule(T) && md_list_marker(T, &m)) T = md_skip(T, m.w);
-        else return T;
-    }
-}
-
-/* Whether a line is in a fenced code block or the fence of one; zeroed at the start. */
-typedef struct { char ch; int len; bool marked; } md_fences;
-static bool md_in_fence(md_fences *F, md_line L) {
-    bool marked;
-    md_line T = md_inner(L, &marked), info;
-    if (F->ch) {
-        if (md_fence_close(F->marked ? T : md_skip(L, md_indent_bytes(L)), F->ch, F->len)) F->ch = 0;
-        return true;
-    }
-    F->marked = marked;
-    if (md_fence(T, &F->ch, &F->len, &info)) return true;
-    F->ch = 0;
-    return false;
-}
-
 /* The headings of details that are closed and not built, so that a link finds them and opens it. */
 static void md_fold_titles(md_ctx *c, const md_line *L, int n, cui_id fold) {
-    md_fences F = { 0 };
-    md_line above = { "", 0, 0 }, content;   /* above: text that a line below makes a heading */
-    for (int i = 0; i < n; i++) {
-        bool marked, fenced = md_in_fence(&F, L[i]);
-        int level;
-        md_line T = md_inner(L[i], &marked);
-        if (!fenced && md_atx(T, &level, &content)) md_title_add(c, content.s, content.len, fold);
-        else if (!fenced && !md_blank(above) && md_setext(L[i])) md_title_add(c, above.s, above.len, fold);
-        else if (!fenced && !md_hrule(T)) { above = marked ? md_skip(T, T.len) : md_trim(T); continue; }
-        above.len = 0;
+    md_walk W = { 0 };
+    md_line *para = cui__frame_alloc(c->ui, sizeof *para * (size_t)(n + 1)), T, content;   /* the paragraph so far: a line below makes it a heading */
+    for (int i = 0, count = 0; i < n; i++) {
+        int kind = md_walk_line(c, &W, L[i], &T), level, len, block;
+        if (kind == BK_PARA) {
+            if (W.begins) count = 0;
+            para[count++] = T;
+            continue;
+        }
+        if (kind == BK_HEADING && md_atx(T, &level, &content)) md_title_add(c, content.s, content.len, fold);
+        else if (kind == BK_HEADING && count) {
+            const char *s = md_join(c, para, count, &len, &block);
+            md_title_add(c, s, len, fold);
+        }
+        count = 0;
     }
 }
 
@@ -2170,16 +2262,16 @@ static void md_cut_partial(md_line *L) {
 /* The text of details whose tag ends where `first` begins, in line i: *count lines in frame memory. Returns the line behind
  * the details, *rest is what stands after </details>. Without that, *ends is false and it goes on to the end. */
 static int md_details_text(md_ctx *c, const md_line *L, int n, int i, md_line first, md_line **text, int *count, bool *ends, md_line *rest) {
-    if (c->comments_end < 0)
-        for (c->comments_end = c->len; c->comments_end > 0; c->comments_end--)
-            if (c->comments_end >= 3 && !memcmp(c->src + c->comments_end - 3, "-->", 3)) break;
-    md_fences F = { 0 };
+    md_comment_ends(c, 0);
+    md_walk W = { .html = true, .strip = -1 };
+    md_line T;
     bool closing, comment = false;
     int depth = 1, j = i, cut = 0;
     *rest = (md_line){ "", 0, 0 };
     for (; j < n; j++) {
         md_line P = j == i ? first : L[j];
-        if (!comment && md_in_fence(&F, P)) continue;
+        /* a comment in a paragraph can go over lines that would be blocks; an empty line behind the tag is no end of its block yet */
+        if ((!comment || W.comment) && (j > i || !md_blank(P)) && md_walk_line(c, &W, P, &T) == BK_CODE && !W.indented) continue;
         for (int q = 0; depth > 0 && (q = md_tag_at(P, q, "details", c->comments_end, &closing, &comment)) >= 0;) {
             int e = md_tag_end(P, q);
             if (e >= 0 && (depth += closing ? -1 : 1) == 0) { cut = q; *rest = md_skip(P, e); }

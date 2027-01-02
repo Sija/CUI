@@ -17695,6 +17695,11 @@ static void test_markdown_details(void) {
         { "<detailsx>", "<detailsx>", "<detailsx>" },
         { "</details>", "</details>", "</details>" },
         { "`<details>`", "<details>", "<details>" },
+        { "<details>\n> ```\n> x\n</details>\nafter", "Detailsafter", "DetailsPlain.xafter" },       /* code ends with the quote or the item it is in */
+        { "<details>\n\n- ```\n  x\n\n</details>\nafter", "Detailsafter", NULL },
+        { "<details>\na\n\n    ```\n</details>\nafter", "Detailsafter", "DetailsPlain.a```after" },   /* a fence this far in is code itself */
+        { "<details>\n    ```\n    </details>\n    ```\n</details>z", "Detailsz", "DetailsPlain.</details>z" },
+        { "<details>\n- > ```\n  > </details>\n  > ```\n</details>z", "Detailsz", NULL },
     };
     for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
         cui_ctx *ui = new_ctx();
@@ -17757,6 +17762,20 @@ static void test_markdown_details(void) {
         most = got;
     }
     cui_destroy(ui);
+}
+/* A line without the marks of a quote or an item goes on with a paragraph of it, and with nothing else. */
+static void test_markdown_lazy_lines(void) {
+    static const struct { const char *text, *shown; } cases[] = {   /* with the head of a block of code, and the icon of an alert */
+        { "> ```\n> *x*\n*after*", "Plain.*x*after" }, { "- ```\n  *x*\n*after*", "Plain.*x*after" }, { "> a\nb", "ab" }, { "> - a\nb", "ab" }, { "> [!NOTE]\n> a\nb", "!Noteab" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        run(ui, build_md_details, &t, 3);
+        CHECK(glyphs(ui) == (int)strlen(cases[i].shown));
+        if (glyphs(ui) != (int)strlen(cases[i].shown)) printf("    [%s]: %d\n", cases[i].text, glyphs(ui));
+        cui_destroy(ui);
+    }
 }
 /* The focus ring goes around a link as a whole, one in each of its lines. */
 static void test_markdown_link_ring(void) {
@@ -17964,6 +17983,11 @@ static void test_markdown_anchors(void) {
         { "#in", "- <details>\n  <details>\n\n  In\n  ---" GAP GAP, 1 },
         { "#x-1", "<details>\n\n# X" GAP "</details>\n\n# X" GAP, -2 },   /* counted, and it stays closed */
         { "#nope", "<details>\n\n```\n# Nope\n```\n</details>", -1 },
+        { "#nope", "<details>\n\n<!--\n# Nope\n-->\n</details>", -1 },                  /* nor in a comment or other code */
+        { "#nope", "<details>\n\n    # Nope\n\n- a\n\n      # Nope\n</details>", -1 },
+        { "#nope", "<details>\n\n> ```\n> # Nope\n</details>", -1 },
+        { "#in-two-lines", "<details>\n\nIn *two*\nlines\n---" GAP GAP "</details>", 1 },
+        { "#in", "<details>\n    <summary>S</summary>\n    # In" GAP GAP "</details>", 1 },
         { "#a-2", "# A" GAP "# A-1" GAP "# A" GAP, 3 },                                     /* a-1 is taken */
         { "#a-1", "# A" GAP "# A-1" GAP "# A" GAP, 2 },
         { "#x", "# \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" GAP "# X" GAP, 2 },
@@ -23631,6 +23655,7 @@ int main(void) {
     test_markdown_details();
     test_markdown_scroll();
     test_markdown_tag_links();
+    test_markdown_lazy_lines();
     test_markdown_link_ring();
     test_markdown_keys();
     test_markdown_keys_elsewhere();
