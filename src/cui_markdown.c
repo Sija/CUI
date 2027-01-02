@@ -890,17 +890,21 @@ typedef struct {
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
     cui_color *tokens;           /* NULL with a custom color */
     int link_seq, code_seq, table_seq;
+    int comments_end;            /* where the last comment of the text ends, -1 until it is needed */
     struct md_title *titles;     /* the headings so far, the last one first */
     int ntitles;
     cui_id title_id;             /* of the heading that is being built */
+    cui_id fold;                 /* the closed details that are being built, 0 outside of them */
+    int fold_seq;
     const char *jump;            /* a clicked link to one of them, or NULL */
+    cui_id jump_link, going;     /* the link of jump; one of an earlier frame that is still on its way */
     cui_markdown_result *res;
 } md_ctx;
 
-typedef struct md_title { cui__md_title text; cui_id id; struct md_title *prev; } md_title;
-typedef struct { float w; int depth; bool tight; cui_color fg; } md_box;
+typedef struct md_title { cui__md_title text; cui_id id, fold; struct md_title *prev; } md_title;   /* fold: closed details around it, or 0 */
+typedef struct { float w; int depth; bool tight; cui_color fg; bool alerts; } md_box;   /* alerts: in no list or quote, where quotes can be alerts */
 
-enum { BK_NONE, BK_PARA, BK_HEADING, BK_CODE, BK_LIST, BK_QUOTE, BK_HR, BK_TABLE };
+enum { BK_NONE, BK_PARA, BK_HEADING, BK_CODE, BK_LIST, BK_QUOTE, BK_HR, BK_TABLE, BK_DETAILS };
 
 static md_font md_make_font(md_ctx *c, float size, cui_font reg, cui_font bold, float lh_mul) {
     md_font f;
@@ -958,9 +962,9 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         cui__tween(ui, &st[1], r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
         hover[k] = st[0]; focus[k] = st[1];
         const char *url = NULL;
-        if (r.hovered || r.clicked) url = md_link_url(ui, lk);
+        if (r.hovered || r.clicked || id == c->going) url = md_link_url(ui, lk);
         if (r.hovered) { cui__set_cursor(ui, CUI_CURSOR_HAND); c->res->hovered_link = url; }
-        if (r.clicked && *url == '#') c->jump = url;
+        if ((r.clicked || id == c->going) && *url == '#') { c->jump = url; c->jump_link = id; }
         else if (r.clicked) c->res->link = url;
         if (!lk->autolink) { ui->last_id = id; cui_tooltip(ui, r.hovered && url ? url : ""); }
     }
@@ -1052,6 +1056,13 @@ static float md_paragraph(md_ctx *c, const md_box *b, const md_line *L, int n) {
     return md_inline_block(c, s, len, &f, b->fg, md_tail(c, L[n - 1]), b->w);
 }
 
+static cui_id md_title_add(md_ctx *c, const char *s, int len, cui_id fold) {
+    md_title *t = cui__frame_alloc(c->ui, sizeof *t);
+    *t = (md_title){ { s, len }, cui__hash(&c->ntitles, sizeof c->ntitles, c->id ^ 0x3D717Eu), fold, c->titles };
+    c->titles = t; c->ntitles++;
+    return t->id;
+}
+
 static float md_heading(md_ctx *c, const md_box *b, int level, const char *s, int len, bool tail) {
     cui_theme *t = &c->ui->theme;
     float scale = c->body / t->text_body;
@@ -1061,10 +1072,7 @@ static float md_heading(md_ctx *c, const md_box *b, int level, const char *s, in
     size *= scale;
     cui_font font = size >= 26 ? CUI_FONT_DISPLAY : CUI_FONT_MEDIUM;
     md_font f = md_make_font(c, size, font, font, size >= 26 ? 1.2f : 1.35f);
-    md_title *t0 = cui__frame_alloc(c->ui, sizeof *t0);
-    c->title_id = cui__hash(&c->ntitles, sizeof c->ntitles, c->id ^ 0x3D717Eu);
-    *t0 = (md_title){ { s, len }, c->title_id, c->titles };
-    c->titles = t0; c->ntitles++;
+    c->title_id = md_title_add(c, s, len, c->fold);
     return md_inline_block(c, s, len, &f, level >= 6 ? c->fg2 : b->fg, tail, b->w);
 }
 
@@ -1183,13 +1191,65 @@ static bool md_comment_open(md_line T) {
 }
 
 /* Does line L start a block that ends a paragraph? */
+/* The next tag <name or </name from i on, but not one in a code span or a comment: where it is, or -1. No comment ends
+ * behind the offset comments_end, so what begins one there is text. */
+static int md_tag_at(md_line L, int i, const char *name, int comments_end, bool *closing, bool *comment) {
+    while (i < L.len) {
+        if (*comment) {
+            if ((i = md_comment_end(L.s, L.len, i)) < 0) return -1;
+            *comment = false;
+        } else if (L.s[i] == '`') {
+            int k = i, e;
+            while (k < L.len && L.s[k] == '`') k++;
+            for (e = k; e < L.len;) {   /* the run that closes it has the same length */
+                int q = e;
+                while (q < L.len && L.s[q] == '`') q++;
+                if (q - e == k - i) { k = q; break; }
+                e = q > e ? q : e + 1;
+            }
+            i = k;
+        } else if (L.s[i] == '\\') i += 2;
+        else if (L.s[i] != '<') i++;
+        else if (L.off + i < comments_end && md_comment_mark(L.s + i, L.len - i)) { *comment = true; i += 2; }
+        else {
+            *closing = i + 1 < L.len && L.s[i + 1] == '/';
+            int j = i + 1 + *closing, k = 0;
+            while (name[k] && j < L.len && (L.s[j] | 32) == name[k]) { j++; k++; }
+            if (!name[k] && (j == L.len || md_sp(L.s[j]) || L.s[j] == '>' || L.s[j] == '/')) return i;
+            i++;
+        }
+    }
+    return -1;
+}
+static int md_tag_end(md_line L, int i) { return md_html_tag(&(md_html){ L.s, NULL, NULL }, i, L.len); }
+
+/* The length of the <details> tag that a line begins with, or 0; *open: whether it has the attribute of that name. */
+static int md_details_tag(md_line T, bool *open) {
+    bool closing, comment = false;
+    *open = false;
+    if (T.len < 9 || T.s[0] != '<' || (T.s[1] | 32) != 'd' || md_tag_at(T, 0, "details", 0, &closing, &comment) != 0 || closing) return 0;
+    int e = md_tag_end(T, 0);
+    if (e < 0) return 0;
+    const md_html H = { T.s, NULL, NULL };
+    for (int i = md_html_gap(&H, 8, e); i < e - 1;) {
+        int a = i;
+        while (i < e - 1 && !strchr(" \t=/", T.s[i])) i++;
+        if (i - a == 4 && (T.s[a] | 32) == 'o' && (T.s[a + 1] | 32) == 'p' && (T.s[a + 2] | 32) == 'e' && (T.s[a + 3] | 32) == 'n') *open = true;
+        i = md_html_gap(&H, i, e);
+        if (T.s[i] == '=') i = md_html_gap(&H, md_html_value(&H, md_html_gap(&H, i + 1, e), e), e);
+        else if (T.s[i] == '/') i++;
+    }
+    return e;
+}
+
 static bool md_interrupts(md_line L) {
     int b;
     if (md_blank(L) || md_indent(L, &b) >= 4) return false;
     md_line T = md_skip(L, b), I;
     char ch;
     int k;
-    if (md_fence(T, &ch, &k, &I) || md_atx(T, &k, &I) || T.s[0] == '>' || md_hrule(T) || md_comment_open(T)) return true;
+    bool open;
+    if (md_fence(T, &ch, &k, &I) || md_atx(T, &k, &I) || T.s[0] == '>' || md_hrule(T) || md_comment_open(T) || md_details_tag(T, &open)) return true;
     md_marker m;
     if (md_list_marker(T, &m)) return !md_blank(md_skip(T, m.w)) && (!m.ordered || m.num == 1);
     return false;
@@ -1639,7 +1699,7 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         int col = cui__node_new(ui, 0);
         ui->nodes[col].w = CUI_FILL;
         cui__open(ui, col);
-        md_box cb = { b->w - colw, b->depth + 1, !loose, it->task && it->checked ? c->fg2 : b->fg };
+        md_box cb = { b->w - colw, b->depth + 1, !loose, it->task && it->checked ? c->fg2 : b->fg, false };
         float w = md_blocks(c, sub, nl, &cb);
         cui__close(ui);
         cui__close(ui);
@@ -1680,7 +1740,7 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         if (ind < 4 && T.len > 0 && T.s[0] == '>') {
             T = md_skip(T, 1);
             if (T.len > 0 && md_sp(T.s[0])) T = md_skip(T, 1);
-            if (j == i && b->depth == 0 && md_indent(T, NULL) < 4) {   /* an alert, but not in a list or another quote */
+            if (j == i && b->alerts && md_indent(T, NULL) < 4) {   /* an alert, but not in a list or another quote */
                 alert = md_alert(T, &held);
                 held = held && md_open_line(c, L[j]);
             }
@@ -1701,7 +1761,7 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     qn->paint = md_paint_rail;
     qn->paint_data = rc;
     cui__open(ui, q);
-    md_box qb = { b->w - 14 * u, b->depth + 1, false, alert ? b->fg : c->fg2 };
+    md_box qb = { b->w - 14 * u, b->depth + 1, false, alert ? b->fg : c->fg2, false };
     float title = 0;
     if (alert) {
         title = md_alert_title(c, alert, c->custom_color ? c->fg : *rc, qb.w);
@@ -1815,6 +1875,197 @@ static int md_comment(const md_ctx *c, const md_line *L, int n, int i, md_line *
     return c->streaming ? n : 0;
 }
 
+/* ---- details ---- */
+
+typedef struct { cui__fold_state f; bool open, given; } md_fold;   /* given: how the text has it */
+
+/* A line without the marks of the quotes and lists that it is in; *marked: whether it had any. */
+static md_line md_inner(md_line T, bool *marked) {
+    md_marker m;
+    for (*marked = false;; *marked = true) {
+        T = md_skip(T, md_indent_bytes(T));
+        if (T.len > 0 && T.s[0] == '>') T = md_skip(T, 1);
+        else if (!md_hrule(T) && md_list_marker(T, &m)) T = md_skip(T, m.w);
+        else return T;
+    }
+}
+
+/* Whether a line is in a fenced code block or the fence of one; zeroed at the start. */
+typedef struct { char ch; int len; bool marked; } md_fences;
+static bool md_in_fence(md_fences *F, md_line L) {
+    bool marked;
+    md_line T = md_inner(L, &marked), info;
+    if (F->ch) {
+        if (md_fence_close(F->marked ? T : md_skip(L, md_indent_bytes(L)), F->ch, F->len)) F->ch = 0;
+        return true;
+    }
+    F->marked = marked;
+    if (md_fence(T, &F->ch, &F->len, &info)) return true;
+    F->ch = 0;
+    return false;
+}
+
+/* The headings of details that are closed and not built, so that a link finds them and opens it. */
+static void md_fold_titles(md_ctx *c, const md_line *L, int n, cui_id fold) {
+    md_fences F = { 0 };
+    md_line above = { "", 0, 0 }, content;   /* above: text that a line below makes a heading */
+    for (int i = 0; i < n; i++) {
+        bool marked, fenced = md_in_fence(&F, L[i]);
+        int level;
+        md_line T = md_inner(L[i], &marked);
+        if (!fenced && md_atx(T, &level, &content)) md_title_add(c, content.s, content.len, fold);
+        else if (!fenced && !md_blank(above) && md_setext(L[i])) md_title_add(c, above.s, above.len, fold);
+        else if (!fenced && !md_hrule(T)) { above = marked ? md_skip(T, T.len) : md_trim(T); continue; }
+        above.len = 0;
+    }
+}
+
+/* Whether the last line of a text that still arrives can become a <details> tag. */
+static bool md_details_held(md_ctx *c, md_line L) {
+    md_line T = md_trim(L);
+    int k = 0;
+    if (!md_open_line(c, L) || md_indent(L, NULL) >= 4 || T.len < 1) return false;
+    while (k < T.len && k < 8 && (k ? T.s[k] | 32 : T.s[k]) == "<details"[k]) k++;
+    return k == T.len || (k == 8 && md_sp(T.s[8]) && !md_has(T, '>'));
+}
+
+/* Cuts a </details> or </summary> off the end of a text that still arrives when only a part of it is there. */
+static void md_cut_partial(md_line *L) {
+    int q = L->len - 1, k = 1;
+    while (q >= 0 && L->len - q < 10 && L->s[q] != '<') q--;
+    if (q < 0 || L->s[q] != '<') return;
+    while (q + k < L->len && k < 10 && ((L->s[q + k] | 32) == ("</details>"[k] | 32) || (L->s[q + k] | 32) == ("</summary>"[k] | 32))) k++;
+    if (q + k == L->len) L->len = q;
+}
+
+/* The text of details whose tag ends where `first` begins, in line i: *count lines in frame memory. Returns the line behind
+ * the details, *rest is what stands after </details>. Without that, *ends is false and it goes on to the end. */
+static int md_details_text(md_ctx *c, const md_line *L, int n, int i, md_line first, md_line **text, int *count, bool *ends, md_line *rest) {
+    if (c->comments_end < 0)
+        for (c->comments_end = c->len; c->comments_end > 0; c->comments_end--)
+            if (c->comments_end >= 3 && !memcmp(c->src + c->comments_end - 3, "-->", 3)) break;
+    md_fences F = { 0 };
+    bool closing, comment = false;
+    int depth = 1, j = i, cut = 0;
+    *rest = (md_line){ "", 0, 0 };
+    for (; j < n; j++) {
+        md_line P = j == i ? first : L[j];
+        if (!comment && md_in_fence(&F, P)) continue;
+        for (int q = 0; depth > 0 && (q = md_tag_at(P, q, "details", c->comments_end, &closing, &comment)) >= 0;) {
+            int e = md_tag_end(P, q);
+            if (e >= 0 && (depth += closing ? -1 : 1) == 0) { cut = q; *rest = md_skip(P, e); }
+            q = e >= 0 ? e : q + 1;
+        }
+        if (depth == 0) break;
+    }
+    *ends = depth == 0;
+    *count = j - i + *ends;
+    *text = cui__frame_alloc(c->ui, sizeof **text * (size_t)*count);
+    memcpy(*text, L + i, sizeof **text * (size_t)*count);
+    (*text)[0] = first;
+    md_line *last = &(*text)[*count - 1];
+    if (*ends) last->len = cut;
+    else if (md_open_line(c, *last)) md_cut_partial(last);
+    return j + *ends;
+}
+
+/* Takes the <summary> off the n lines of details. Returns how many of them it had, which leaves the text from there on, with
+ * the name in *name and *names. *held: it has not arrived as a whole. Without </summary> it is one line. */
+static int md_summary(md_ctx *c, md_line *L, int n, bool ends, md_line **name, int *names, bool *held) {
+    const bool growing = c->streaming && !ends;
+    bool closing, comment = false;
+    int i = 0, e = -1, q = -1, to;
+    *name = NULL; *names = 0; *held = false;
+    while (i < n && md_blank(L[i])) i++;
+    if (i == n) { *held = growing; return n; }
+    md_line S = md_skip(L[i], md_indent_bytes(L[i]));
+    if (md_tag_at(S, 0, "summary", c->comments_end, &closing, &comment) == 0 && !closing) e = md_tag_end(S, 0);
+    if (e < 0) {
+        *held = growing && md_open_line(c, S) && *S.s == '<' && !md_has(S, '>');
+        return *held ? n : i;
+    }
+    L[i] = md_skip(S, e);
+    for (to = i; to < n; to++) if ((q = md_tag_at(L[to], 0, "summary", c->comments_end, &closing, &comment)) >= 0) break;
+    const bool closed = q >= 0 && closing && (e = md_tag_end(L[to], q)) >= 0;
+    *held = !closed && growing;
+    if (!closed) to = *held ? n - 1 : i;
+    *name = cui__frame_alloc(c->ui, sizeof **name * (size_t)(to - i + 1));
+    for (int k = i; k <= to; k++) {
+        md_line T = L[k];
+        if (closed && k == to) T.len = q;
+        if (!md_blank(T)) (*name)[(*names)++] = T;
+    }
+    if (!closed) return to + 1;
+    L[to] = md_skip(L[to], e);
+    return to;
+}
+
+/* <details>: a row with its <summary> that opens the text below. L[i] begins with the tag of `tag` bytes. Returns the line
+ * behind it; *rest is what stands after </details>. */
+static int md_details(md_ctx *c, const md_box *b, const md_line *L, int n, int i, int tag, bool given, float *nat, md_line *rest) {
+    cui_ctx *ui = c->ui;
+    md_line *sub, *name;
+    int count, names;
+    bool ends, held;
+    const int next = md_details_text(c, L, n, i, md_skip(L[i], md_indent_bytes(L[i]) + tag), &sub, &count, &ends, rest);
+    int from = md_summary(c, sub, count, ends, &name, &names, &held);
+    while (from < count && md_blank(sub[from])) from++;
+    /* up to an empty line this is a block of HTML, where text that is further in is no code */
+    if (from < count && (sub[from].off != L[i + from].off || !md_blank(L[i + from - 1])))
+        for (int k = from, in = md_indent(sub[from], NULL); k < count && !md_blank(sub[k]); k++) sub[k] = md_strip_cols(sub[k], in);
+
+    cui_id id = cui__hash(&c->fold_seq, sizeof c->fold_seq, c->id ^ 0xDE7A1u);
+    c->fold_seq++;
+    md_fold *st = cui_state(ui, id, sizeof *st);
+    cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
+    if (!st->f.init || st->given != given) st->open = st->given = given;
+    if (r.clicked) st->open = !st->open;
+    if (!st->f.init) { st->f.t.x = st->open ? 1.0f : 0.0f; st->f.init = true; }
+    cui__spring(ui, &st->f.t, st->open ? 1.0f : 0.0f, CUI__SPRING_EXPAND);
+    cui__tween(ui, &st->f.hover, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+    const float indent = 18 * c->u;
+    md_font f = md_body(c);
+    int wrap = cui__node_new(ui, 0);
+    ui->nodes[wrap].w = CUI_FILL;
+    cui__open(ui, wrap);
+    int head = cui__node_new(ui, id);
+    cui_node *hn = &ui->nodes[head];
+    hn->dir = CUI_ROW; hn->align = CUI_ALIGN_START; hn->w = CUI_FILL;
+    hn->radius = CUI_CORNERS(CUI__R_ITEM(ui));
+    cui__mark_interactive(ui, head, CUI_IF_FOCUSABLE);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, head);
+    int mark = cui__leaf(ui, 0, CUI_PX(indent), CUI_PX(f.lh));
+    ui->nodes[mark].dir = CUI_ROW; ui->nodes[mark].align = CUI_ALIGN_CENTER;
+    cui__open(ui, mark);
+    cui__chevron_node(ui, (cui__clampf(st->f.t.x, 0, 1) - 1) * CUI_PI * 0.5f, 14 * c->u, cui_mix(c->marker_c, c->fg, st->f.hover));
+    cui__close(ui);
+    int len = names || held ? 0 : 7;
+    const char *s = names ? md_join(c, name, names, &len) : "Details";
+    float w = md_inline_block(c, s, len, &f, b->fg, names && md_tail(c, name[names - 1]), b->w - indent);
+    cui__close(ui);
+    cui__focus_ring(ui, head, r.focus_visible ? 1.0f : 0.0f);
+    if (cui__fold_body_begin(ui, id, &st->f, st->open, indent)) {
+        ui->nodes[cui__current(ui)].gap = 0;
+        /* ids of its own, or those behind it would change as it opens */
+        md_ctx outer = *c;
+        c->id = id;
+        c->link_seq = c->code_seq = c->table_seq = c->fold_seq = 0;
+        if (!c->fold && !st->open) c->fold = id;
+        cui_push_id_int(ui, (int)id);
+        md_box box = { b->w - indent, b->depth + 1, false, b->fg, b->alerts };
+        float body = md_blocks(c, sub + from, count - from, &box);
+        w = CUI_MAX(w, body);
+        cui_pop_id(ui);
+        c->id = outer.id; c->fold = outer.fold;
+        c->link_seq = outer.link_seq; c->code_seq = outer.code_seq; c->table_seq = outer.table_seq; c->fold_seq = outer.fold_seq;
+        cui__fold_body_end(ui, st->open);
+    } else md_fold_titles(c, sub + from, count - from, c->fold ? c->fold : id);
+    cui__close(ui);
+    if (nat) *nat = w + indent;
+    return next;
+}
+
 static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     cui_ctx *ui = c->ui;
     float best = 0;
@@ -1826,7 +2077,8 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         return best;
     }
     int i = b->depth == 0 ? md_front(c, L, n, &best) : 0, prev = i > 0 ? BK_CODE : BK_NONE, next;
-    bool unclosed = false;   /* no comment ends from here on */
+    bool unclosed = false, open;   /* unclosed: no comment ends from here on */
+    md_line *own = NULL;
     while (i < n) {
         md_line Li = L[i];
         if (md_blank(Li)) { i++; continue; }
@@ -1871,6 +2123,17 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             md_space(c, md_gap_before(c, b, prev, BK_LIST, 0));
             i = md_list(c, b, L, n, i, &w);
             prev = BK_LIST;
+        } else if ((level = md_details_tag(T, &open)) > 0) {
+            md_space(c, md_gap_before(c, b, prev, BK_DETAILS, 0));
+            i = md_details(c, b, L, n, i, level, open, &w, &content);
+            prev = BK_DETAILS;
+            if (!md_blank(content)) {   /* the text behind it is a line of its own */
+                if (!own) { own = cui__frame_alloc(ui, sizeof *own * (size_t)n); memcpy(own, L, sizeof *own * (size_t)n); L = own; }
+                own[--i] = content;
+            }
+        } else if (md_details_held(c, Li)) {
+            md_space(c, md_gap_before(c, b, prev, BK_DETAILS, 0) + md_body(c).lh);
+            i++;
         } else if (!unclosed && md_comment_open(T) && (next = md_comment(c, L, n, i, &content)) > 0) {
             if (!md_blank(content)) {
                 md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
@@ -1887,7 +2150,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             int j = i + 1, setext = 0;
             while (j < n && !md_blank(L[j])) {
                 if (md_indent(L[j], NULL) < 4 && (setext = md_setext(L[j])) > 0) break;
-                if (md_interrupts(L[j]) || md_table_at(c, L, n, j, align)) break;
+                if (md_interrupts(L[j]) || md_details_held(c, L[j]) || md_table_at(c, L, n, j, align)) break;
                 j++;
             }
             if (setext && md_open_line(c, L[j])) {   /* the underline may still be a list or a rule: wait for its line */
@@ -1914,6 +2177,8 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     return best;
 }
 
+typedef struct { cui_id link; uint64_t frame; } md_going;   /* a clicked link whose heading is laid out only at that frame */
+
 /* Follows the clicked link to a heading in the scroll area that the view is in; without one, or a heading of that name,
  * the link is the caller's. */
 static void md_jump(md_ctx *c) {
@@ -1921,12 +2186,26 @@ static void md_jump(md_ctx *c) {
     int area = cui__current(ui), n = c->ntitles;
     while (area >= 0 && !(ui->nodes[area].flags & CUI_NF_SCROLL_Y)) area = ui->nodes[area].parent;
     cui__md_title *titles = cui__frame_alloc(ui, sizeof *titles * (size_t)(n + 1));
-    cui_id *ids = cui__frame_alloc(ui, sizeof *ids * (size_t)(n + 1));
-    ids[n] = c->id;
-    for (const md_title *t = c->titles; t; t = t->prev) { titles[--n] = t->text; ids[n] = t->id; }
+    cui_id *ids = cui__frame_alloc(ui, sizeof *ids * (size_t)(n + 1) * 2), *folds = ids + n + 1;
+    ids[n] = c->id; folds[n] = 0;
+    for (const md_title *t = c->titles; t; t = t->prev) { titles[--n] = t->text; ids[n] = t->id; folds[n] = t->fold; }
     int to = area >= 0 ? cui__md_anchor(ui, c->jump, titles, c->ntitles) : -1;
+    md_going *g = cui__state_lazy(ui, c->id ^ 0x601A6u, sizeof *g, false);
+    bool on_way = g && g->link == c->jump_link;
+    if (to >= 0 && folds[to]) {   /* in closed details: open them, and go there once they are laid out */
+        md_fold *st = cui_state(ui, folds[to], sizeof *st);
+        st->open = true;
+        st->f.t.x = 1; st->f.t.v = 0;
+        g = cui_state(ui, c->id ^ 0x601A6u, sizeof *g);
+        g->link = c->jump_link;
+        g->frame = ui->frame + 2;
+        cui_request_redraw(ui);
+        return;
+    }
+    if (to >= 0 && on_way && ui->frame < g->frame) { cui_request_redraw(ui); return; }
+    if (g) g->link = 0;
     if (to >= 0) cui__scroll_to_row(ui, ui->nodes[area].id, ids[to], 12 * c->u);
-    else c->res->link = c->jump;
+    else if (!on_way) c->res->link = c->jump;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1948,7 +2227,10 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     md_ctx c;
     memset(&c, 0, sizeof c);
     c.ui = ui; c.id = id; c.src = text; c.len = len; c.res = &res;
+    md_going *going = cui__state_lazy(ui, id ^ 0x601A6u, sizeof *going, false);
+    if (going) c.going = going->link;
     c.streaming = o->streaming; c.compact = o->compact; c.fit = o->fit_content;
+    c.comments_end = -1;
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;
@@ -2004,12 +2286,13 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
         if (!(k == len && st == len && n > 0)) { lines[n].s = text + st; lines[n].len = e - st; lines[n].off = st; n++; }
         st = k + 1;
     }
-    md_box box = { W, 0, false, c.fg };
+    md_box box = { W, 0, false, c.fg, true };
     float natural = md_blocks(&c, lines, len > 0 ? n : 0, &box);
 
     cui_pop_id(ui);
     cui__close(ui);
     if (c.jump) md_jump(&c);
+    else if (going) going->link = 0;
     if (c.fit) ui->nodes[root].pref_hint = CUI_MAX(1.0f, CUI_MIN(natural, 1e6f));
     ui->last_id = id;
     return res;

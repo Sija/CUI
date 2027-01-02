@@ -970,6 +970,10 @@ void cui__focus_ring(cui_ctx *ui, int node, float alpha);   /* keyboard focus ri
 void cui__icon_swap(cui_ctx *ui, cui_id state_id, const char *icon, float size, cui_color c);
 cui_id cui__position_id(cui_ctx *ui, uint32_t salt);       /* stable id from the parent and child index */
 void cui__chevron_node(cui_ctx *ui, float angle, float size, cui_color color);   /* 0 points down */
+/* The body below a row that opens it, with a height spring (the reasoning block, tool calls and the details of a markdown view). */
+typedef struct { cui_spring t; float hover; bool init; } cui__fold_state;
+bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent);   /* false: closed, nothing to build or end */
+void cui__fold_body_end(cui_ctx *ui, bool open);
 int cui__initials(const char *name, char *out);   /* up to two initials of a name, for avatars; out holds 16 bytes */
 /* Room for a custom item of width w in the toolbar being built (cui_chrome.c); false when it does not
  * fit and the caller should leave it out. Without a toolbar there is always room. */

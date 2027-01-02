@@ -17653,6 +17653,108 @@ static void build_md_jump(cui_ctx *ui, void *data) {
     if (t->res.link) snprintf(t->link, sizeof t->link, "%s", t->res.link);
 }
 
+static int glyphs(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int n = 0;
+    for (int q = 0; q < dd->vertex_count; q++) n += dd->vertices[q].mode == CUI_SHADE_TEXT;
+    return n / 4;
+}
+typedef struct { const char *text; bool streaming; cui_markdown_result res; } md_details_test;
+static void build_md_details(cui_ctx *ui, void *data) {
+    md_details_test *t = data;
+    cui_column(ui, .pad = 20, .width = CUI_PX(600)) {
+        cui_markdown_result r = cui_markdown(ui, "md", t->text, .streaming = t->streaming);
+        if (r.link || r.task_offset >= 0) t->res = r;
+    }
+}
+/* <details> shows its summary, and the text below it once it is open. */
+static void test_markdown_details(void) {
+    printf("markdown: details\n");
+    static const struct { const char *text, *closed, *open; } cases[] = {   /* what shows before a click on the first line and after it */
+        { "<details>\n<summary>Sum</summary>\n\nbody\n</details>", "Sum", "Sumbody" },
+        { "<details><summary>Sum</summary>body</details>", "Sum", "Sumbody" },
+        { "<DETAILS class='open'>\n  <Summary id=\"a\">\n   Sum\n   *mary*\n  </SUMMARY>\n  body</details >", "Summary", "Summarybody" },
+        { "<details open>\n<summary>Sum</summary>\nbody\n</details>", "Sumbody", "Sum" },
+        { "<details a=\"open\" OPEN=''>\n<summary>Sum</summary>\nbody\n</details>", "Sumbody", "Sum" },
+        { "<details>\nbody\n</details>", "Details", "Detailsbody" },
+        { "<details><summary></summary>body</details>", "Details", "Detailsbody" },
+        { "<details>\n<summary>Sum\nbody", "Sum", "Sumbody" },                                  /* neither is closed */
+        { "<details><summary>Sum</summary>body</details> after", "Sumafter", "Sumbodyafter" },
+        { "<details>a</details><details>b</details>\nc", "DetailsDetailsc", "DetailsaDetailsc" },
+        { "<details>\n<summary>Sum</summary>\n<details open><summary>In</summary>x</details>\ny\n</details>\nz", "Sumz", "SumInxyz" },
+        { "<details>\n<summary>Sum</summary>\n`</details>` <!-- </details> -->\n<!--\n</details>\n--></details>z", "Sumz", "Sum</details>z" },
+        { "<details>\n<summary>Sum</summary>\n\n    </detailsx>\n\n</details>", "Sum", NULL },
+        { "<details>\n<summary>Sum</summary>\n\n```\n</details>\n```\n> ```\n> </details>\n> ```\n</details>z", "Sumz", NULL },
+        { "<details>\n---\na: b\n---\n</details>", "Details", "Detailsa:b" },                 /* no front matter in there */
+        { "<details>\n    <summary>Sum</summary>\n    *body*\n      x\n</details>", "Sum", "Sumbodyx" },   /* further in, but no code */
+        { "<details>\n\t*a*\n\n\t*b*\n</details>", "Details", NULL },
+        { "<details>\n<summary>Sum</summary>\n\na <!-- b\n</details>c", "Sumc", "Suma<!--bc" },   /* no comment */
+        { "<detailsx>", "<detailsx>", "<detailsx>" },
+        { "</details>", "</details>", "</details>" },
+        { "`<details>`", "<details>", "<details>" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        run(ui, build_md_details, &t, 3);
+        int before = glyphs(ui), want = (int)strlen(cases[i].closed);
+        float h = cui_get_rect(ui, cui_make_id(ui, "md")).h;
+        CHECK(before == want);
+        if (before != want) printf("    case %d: %d, not %d\n", i, before, want);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "md"));
+        click_at(ui, build_md_details, &t, r.x + 60, r.y + 10);
+        run(ui, build_md_details, &t, 60);
+        int after = glyphs(ui);
+        if (cases[i].open) CHECK(after == (int)strlen(cases[i].open));
+        else CHECK(after > before);
+        if (cases[i].open && after != (int)strlen(cases[i].open)) printf("    case %d, clicked: %d, not %d\n", i, after, (int)strlen(cases[i].open));
+        click_at(ui, build_md_details, &t, r.x + 60, r.y + 10);
+        run(ui, build_md_details, &t, 60);
+        CHECK(glyphs(ui) == before);
+        CHECK_NEAR(cui_get_rect(ui, cui_make_id(ui, "md")).h, h, 0.6f);
+        cui_destroy(ui);
+    }
+    /* the keyboard opens it, its links and boxes work, and a change of the attribute is heeded */
+    cui_ctx *ui = new_ctx();
+    md_details_test t = { "<details>\n<summary>Sum [s](u)</summary>\n\n- [ ] [x](v)\n</details>\n\n[y](w)" };
+    run(ui, build_md_details, &t, 3);
+    key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+    key(ui, build_md_details, &t, CUI_KEY_ENTER, 0);
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 6);
+    CHECK(!t.res.link);
+    static const char *const order[] = { "u", NULL, "v", "w" };   /* NULL: the box */
+    for (int i = 0; i < 4; i++) {
+        memset(&t.res, 0, sizeof t.res);
+        key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+        key(ui, build_md_details, &t, order[i] ? CUI_KEY_ENTER : CUI_KEY_SPACE, 0);
+        if (order[i]) CHECK(t.res.link && !strcmp(t.res.link, order[i]));
+        else CHECK(!t.res.link && t.res.task_offset == (int)(strstr(t.text, "[ ]") - t.text) + 1);
+    }
+    t.text = "<details open>\n<summary>Sum</summary>\nx\n</details>";
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 4);
+    t.text = "<details>\n<summary>Sum</summary>\nx\n</details>";
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 3);
+    cui_destroy(ui);
+    /* text that arrives a byte at a time shows no piece of a tag */
+    ui = new_ctx();
+    static const char whole[] = "a\n<details open>\n<summary>Sum</summary>\n\nbody\n</details>\n\nb";
+    static char part[sizeof whole];
+    int most = 0;
+    for (int n = 1; n < (int)sizeof whole; n++) {
+        memcpy(part, whole, (size_t)n);
+        part[n] = 0;
+        md_details_test s = { part, .streaming = true };
+        run(ui, build_md_details, &s, 1);
+        int got = glyphs(ui);
+        CHECK(got >= most && got <= 9);
+        if (got < most || got > 9) printf("    %d bytes: %d\n", n, got);
+        most = got;
+    }
+    cui_destroy(ui);
+}
 static void test_markdown_anchors(void) {
     printf("markdown: links to headings\n");
 #define GAP "\n\na\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng\n\nh\n\ni\n\nj\n\nk\n\nl\n\nm\n\nn\n\n"
@@ -17668,6 +17770,10 @@ static void test_markdown_anchors(void) {
         { "#", "# X" GAP, 0 },
         { "#top", "# X" GAP, 0 },
         { "#top", "# X" GAP "# Top" GAP, 2 },
+        { "#in", "<details>\n<summary>S</summary>\n\na\n\n## In" GAP "</details>\n\n# Out" GAP, 1 },   /* opens it */
+        { "#in", "- <details>\n  <details>\n\n  In\n  ---" GAP GAP, 1 },
+        { "#x-1", "<details>\n\n# X" GAP "</details>\n\n# X" GAP, -2 },   /* counted, and it stays closed */
+        { "#nope", "<details>\n\n```\n# Nope\n```\n</details>", -1 },
         { "#nope", "# X" GAP, -1 },
         { "#x%", "# X" GAP, -1 },
         { "a#x", "# X" GAP, -1 },
@@ -17683,11 +17789,12 @@ static void test_markdown_anchors(void) {
             click_at(ui, build_md_jump, &t, r.x + 6, r.y + 10);
             run(ui, build_md_jump, &t, 90);
             float y = cui_get_rect(ui, cui_make_id(ui, "md")).y;
-            bool goes = cases[i].to >= 0 && !loose;
+            bool goes = cases[i].to != -1 && !loose;
             CHECK(goes ? !*t.link : !strcmp(t.link, cases[i].link));
-            if (cases[i].to <= 0 || loose) { CHECK_NEAR(y, r.y, 0.6f); }
-            else CHECK(r.y - y > 250.0f * (float)cases[i].to);
-            if (goes && cases[i].to > 0) {   /* the heading is the first text in view, a little below the top */
+            if (!cases[i].to || !goes) { CHECK_NEAR(y, r.y, 0.6f); }
+            else CHECK(r.y - y > 250.0f * (float)abs(cases[i].to));
+            if (cases[i].to == -2 && goes) CHECK_NEAR(cui_get_rect(ui, cui_make_id(ui, "md")).h, r.h, 0.6f);
+            if (goes && cases[i].to != 0) {   /* the heading is the first text in view, a little below the top */
                 const cui_draw_data *dd = cui_get_draw_data(ui);
                 float top = 1e9f;
                 for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_TEXT && dd->vertices[q].y > r.y + 4) top = fminf(top, dd->vertices[q].y);
@@ -23243,6 +23350,7 @@ int main(void) {
     test_markdown_editor_toolbar();
     test_markdown_html();
     test_markdown_anchors();
+    test_markdown_details();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();

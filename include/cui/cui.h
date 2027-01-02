@@ -1958,7 +1958,9 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * its highlighter), indented code, horizontal rules (--- *** ___) and pipe
  * tables with an alignment row (drawn with cui_table, scrolling sideways when
  * narrower than their columns). Comments, <!-- -->, are not shown.
- * HTML tags show as written, in the font and the colors of code, and a block of
+ * <details> shows its <summary> and opens the markdown below it on a click; it
+ * starts open with the attribute `open`, and the view keeps the state.
+ * Other HTML tags show as written, in the font and the colors of code, and a block of
  * HTML keeps its lines. Everything else (reference links, footnotes, math) shows
  * as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
@@ -1970,7 +1972,8 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  *
  * Links use the accent color with an underline that firms up on hover, show
  * their URL as a tooltip, take Tab focus and activate with Enter. One like
- * #some-title scrolls to the heading "Some title". Text is not
+ * #some-title scrolls to the heading "Some title", and opens the details that
+ * it is in. Text is not
  * selectable (CUI text has no selection yet); code blocks have a copy button.
  * Parsing allocates only from the frame arena (about 16 bytes a line and a
  * few dozen per inline marker), so a long reply re-parses every frame. */
