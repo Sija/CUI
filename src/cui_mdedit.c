@@ -32,6 +32,7 @@ typedef struct {
 } cui__mde_state;
 
 #define CUI__MDE_PIPE   128       /* a | between the cells of a table */
+#define CUI__MDE_SPACE (CUI__MDE_PIPE | CUI__MDE_PREFIX)   /* the spaces between a | and the text of a cell */
 
 typedef struct { int a, b; } cui__mde_row;   /* bytes from the start of the line */
 typedef struct { int at; float line, x; } cui__mde_stop;   /* of a | in a table, from the start of the row: its byte, the line in its place, and where the text after it goes */
@@ -115,9 +116,11 @@ static cui_font cui__mde_font(const cui__mde_line *l, float line_size, uint8_t s
 
 /* End of the piece of [i, b) that is drawn at once: one style, a tab, or the | of a table. */
 static int cui__mde_piece(const char *s, const uint8_t *style, int i, int b) {
-    if (s[i] == '\t' || s[i] == '\r' || (style[i] & CUI__MDE_PIPE)) return i + 1;
+    bool space = (style[i] & CUI__MDE_SPACE) == CUI__MDE_SPACE;
+    if (!space && (s[i] == '\t' || s[i] == '\r' || (style[i] & CUI__MDE_PIPE))) return i + 1;
     int j = i + 1;
-    while (j < b && style[j] == style[i] && s[j] != '\t' && s[j] != '\r') j++;
+    if (space) while (j < b && style[j] == style[i]) j++;
+    else while (j < b && style[j] == style[i] && s[j] != '\t' && s[j] != '\r') j++;
     return j;
 }
 
@@ -128,11 +131,21 @@ static const cui__mde_stop *cui__mde_stop_at(const cui__mde_line *l, const uint8
     return NULL;
 }
 
+/* How far the text of a cell is from the lines beside it. */
+static float cui__mde_cell_pad(float size) { return roundf(size * 0.7f); }
+
+/* Width of n spaces beside the text of a cell: in a table with its lines they are in the room that is there anyway. */
+static float cui__mde_space_w(cui_ctx *ui, float size, int n, bool lines) {
+    float w = (float)n * cui__text_width(ui, CUI_FONT_BODY, size, " ", 1, false);
+    return lines ? CUI_MIN(w, cui__mde_cell_pad(size) - 2) : w;
+}
+
 /* Width of one piece that starts at x: tabs go to the next stop, four spaces apart. */
 static float cui__mde_piece_w(cui_ctx *ui, const cui__mde_line *l, float line_size, const char *s, const uint8_t *style, int i, int j, float x) {
     if (s[i] == '\r') return 0;
     const cui__mde_stop *stop_at = cui__mde_stop_at(l, style, i);
     if (stop_at) return CUI_MAX(0.0f, stop_at->x - x);
+    if ((style[i] & CUI__MDE_SPACE) == CUI__MDE_SPACE) return cui__mde_space_w(ui, line_size, j - i, l->stops != NULL);
     float size;
     cui_font font = cui__mde_font(l, line_size, style[i], &size);
     if (s[i] == '\t') {
@@ -456,8 +469,10 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
         int n = cui__mde_cells(L, l, &row), at = a + l->m.content;
         if (!n) { memset(st + at, 0, (size_t)(e - at)); return; }   /* too many of them */
         for (int p = 0; p < row.npipes; p++) st[at + row.pipes[p]] = CUI__MD_MARK | CUI__MDE_PIPE;
-        for (int c = 0; l->table != CUI__MDE_DASHES && c < n; c++) {
+        for (int c = 0; c < n; c++) {
             from = at + row.cells[c].a; to = at + row.cells[c].b;
+            memset(st + at + row.cells[c].from, CUI__MD_MARK | CUI__MDE_SPACE, (size_t)(row.cells[c].to - row.cells[c].from));
+            if (l->table == CUI__MDE_DASHES) { memset(st + from, CUI__MD_MARK, (size_t)(to - from)); continue; }
             cui__md_inline_styles(ui, L->text + from, to - from, st + from);
             cui__mde_html(L, from, to);
         }
@@ -532,10 +547,8 @@ static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout
         }
         return k + n;
     }
-    /* what each cell needs: its text, and the spaces around it that are more than the column has anyway */
-    typedef struct { float before, text, after; } cell;
-    float pad = roundf(L->size * 0.7f), need[CUI__MD_MAX_COLS] = { 0 }, left = 0;
-    cell *cells = cui__alloc(ui, sizeof *cells * (size_t)n * CUI__MD_MAX_COLS);
+    float pad = cui__mde_cell_pad(L->size), need[CUI__MD_MAX_COLS] = { 0 }, left = 0;
+    float *text = cui__alloc(ui, sizeof *text * (size_t)n * CUI__MD_MAX_COLS);   /* width of what is in each cell */
     cui__md_row row;
     bool fits = true, lead = false;
     for (int q = 0; q < n && fits; q++) {
@@ -548,11 +561,8 @@ static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout
         lead |= row.lead;
         nc = CUI_MAX(nc, cols);
         for (int c = 0; c < cols && fits; c++) {
-            cell *w = &cells[q * CUI__MD_MAX_COLS + c];
-            w->before = cui__mde_advance(ui, l, L->size, L->text, L->style, at + row.cells[c].from, at + row.cells[c].a, 0);
-            w->text = cui__mde_advance(ui, l, L->size, L->text, L->style, at + row.cells[c].a, at + row.cells[c].b, 0);
-            w->after = cui__mde_advance(ui, l, L->size, L->text, L->style, at + row.cells[c].b, at + row.cells[c].to, 0);
-            need[c] = CUI_MAX(need[c], CUI_MAX(0.0f, w->before - pad) + w->text + CUI_MAX(0.0f, w->after - pad));
+            float w = text[q * CUI__MD_MAX_COLS + c] = cui__mde_advance(ui, l, L->size, L->text, L->style, at + row.cells[c].a, at + row.cells[c].b, 0);
+            need[c] = CUI_MAX(need[c], w);
         }
     }
     if (!lead) left -= pad;
@@ -577,9 +587,8 @@ static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout
         int cols = cui__mde_cells(L, l, &row);
         float x[CUI__MD_MAX_COLS + 1];
         for (int c = 0; c < cols; c++) {
-            const cell *w = &cells[q * CUI__MD_MAX_COLS + c];
-            float before = CUI_MAX(0.0f, w->before - pad), room = need[c] - before - w->text - CUI_MAX(0.0f, w->after - pad);
-            x[c] = edge[c] + pad + before - w->before + room * (align[c] == CUI_TEXT_RIGHT ? 1.0f : align[c] == CUI_TEXT_CENTER ? 0.5f : 0.0f);
+            float room = need[c] - text[q * CUI__MD_MAX_COLS + c];
+            x[c] = edge[c] + pad - cui__mde_space_w(ui, L->size, row.cells[c].a - row.cells[c].from, true) + room * (align[c] == CUI_TEXT_RIGHT ? 1.0f : align[c] == CUI_TEXT_CENTER ? 0.5f : 0.0f);
         }
         x[cols] = edge[cols] + 4;   /* after the last | */
         l->x = row.lead ? 0 : x[0] - l->hang;
@@ -593,7 +602,7 @@ static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout
             stops[p] = (cui__mde_stop){ l->m.content + row.pipes[p], edge[c] - l->x, x[c] - l->x };
         }
     }
-    cui__free(ui, cells);
+    cui__free(ui, text);
     return k + n;
 }
 
@@ -686,6 +695,19 @@ static float cui__mde_x(cui_ctx *ui, const cui__mde_layout *L, const cui__mde_li
     return cui__mde_row_x(l, row) + cui__mde_advance(ui, l, cui__mde_line_size(ui, L->size, l), L->text, L->style, l->start + r->a, b, 0);
 }
 
+/* The place for the caret at or near pos that is not in the spaces around the text of a cell: dir < 0 the end of the text
+ * before them, > 0 the start of the one after, 0 in the same cell. Only in a table that is drawn as one. */
+static int cui__mde_cell_at(const cui__mde_layout *L, const cui__mde_line *l, int pos, int dir) {
+    cui__md_row row;
+    int n = l->nstops ? cui__mde_cells(L, l, &row) : 0, at = l->start + l->m.content, p = pos - at;
+    if (!n || p < row.cells[0].from || p > row.cells[n - 1].to) return pos;
+    int c = 0;
+    while (c + 1 < n && row.cells[c].to < p) c++;
+    if (dir > 0 && p > row.cells[c].b) return c + 1 < n ? at + row.cells[c + 1].a : row.trail ? at + row.cells[c].to + 1 : l->end;
+    if (dir < 0 && p < row.cells[c].a) return c > 0 ? at + row.cells[c - 1].b : at;
+    return at + CUI_CLAMP(p, row.cells[c].a, row.cells[c].b);
+}
+
 /* The place in a row nearest to x; *eol when that is the end of a row that wraps. */
 static int cui__mde_hit_row(cui_ctx *ui, const cui__mde_layout *L, const cui__mde_line *l, int row, float x, bool *eol) {
     const cui__mde_row *r = &L->rows[l->row0 + row];
@@ -707,7 +729,7 @@ static int cui__mde_hit_row(cui_ctx *ui, const cui__mde_layout *L, const cui__md
         i = j;
     }
     *eol = i == b && row < l->nrows - 1;
-    return i;
+    return cui__mde_cell_at(L, l, i, 0);
 }
 
 /* The place nearest to a point of the text. */
@@ -850,11 +872,36 @@ static bool cui__mde_out_done(cui__mde *E, cui__mde_out *w, int a, int b, int ki
     return true;
 }
 
+/* The comment that [a, b) is in, marks and all; a mark that opens one again in it is text. fence: that of the code to look in,
+ * -1 for the text. */
+static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int fence, const char *open, const char *close, int *from, int *to) {
+    int no = (int)strlen(open), nc = (int)strlen(close), least = fence >= 0 ? E->L->lines[fence].end : 0;
+    for (int i = CUI_MIN(a, E->len - no); i >= least; i--) {
+        if (memcmp(E->buf + i, open, (size_t)no) || (fence < 0 && E->L->html[i] != CUI__TK_COMMENT)) continue;
+        for (int j = i + no; j + nc <= E->len; j++) {
+            if (memcmp(E->buf + j, close, (size_t)nc)) continue;
+            *from = i;
+            *to = j + nc;
+            for (int q = i - 1; q >= least && (q + nc > i || memcmp(E->buf + q, close, (size_t)nc)); q--)
+                if (!memcmp(E->buf + q, open, (size_t)no) && (fence >= 0 || E->L->html[q] == CUI__TK_COMMENT)) *from = q;
+            return *to >= b && (fence < 0 || E->L->lines[cui__mde_line_of(E->L, j)].fence == fence);
+        }
+        return false;
+    }
+    return false;
+}
+
+/* Whether [a, b) is in a comment of the text, where styles and links are none. */
+static bool cui__mde_in_comment(const cui__mde *E, int a, int b) {
+    int from, to;
+    return cui__mde_comment_around(E, a, b, -1, "<!--", "-->", &from, &to) && (a == b ? a > from && b < to : a > from || b < to);
+}
+
 /* ---- bold, italic, code and links ---- */
 
 /* Whether byte i has the style. Between two lines of a paragraph that is up to the text in front. */
 static bool cui__mde_has(const cui__mde *E, int i, uint8_t flag) {
-    while (i > 0 && ((E->L->style[i] & CUI__MDE_PREFIX) || E->buf[i] == '\n' || E->buf[i] == '\r')) i--;
+    while (i > 0 && ((E->L->style[i] & CUI__MDE_SPACE) == CUI__MDE_PREFIX || E->buf[i] == '\n' || E->buf[i] == '\r')) i--;
     uint8_t s = E->L->style[i];
     return (s & flag) && !(flag == CUI__MD_CODE && (s & CUI__MD_MARK));
 }
@@ -986,6 +1033,7 @@ static void cui__mde_empty_marks(cui__mde *E, const char *mark) {
 static void cui__mde_toggle(cui__mde *E, uint8_t flag, const char *mark) {
     cui_edit_state *e = &E->st->ed;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
+    if (cui__mde_in_comment(E, s0, s1)) return;
     if (s0 == s1) {
         if (cui__mde_code(&E->L->lines[cui__mde_line_of(E->L, s0)])) return;
         while (s0 > 0 && cui__edit_is_word((unsigned char)E->buf[s0 - 1]) && !(E->L->style[s0 - 1] & CUI__MD_MARK)) s0--;
@@ -1146,6 +1194,7 @@ static void cui__mde_link(cui__mde *E) {
     cui_edit_state *e = &E->st->ed;
     const uint8_t *style = E->L->style;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
+    if (cui__mde_in_comment(E, s0, s1)) return;
     if (s0 == s1) cui__mde_word_at(E, s0, &s0, &s1);
     if (s0 < s1 && !cui__edit_is_word((unsigned char)E->buf[s0]) && e->cursor == e->anchor) s0 = s1 = e->cursor;
     const cui__mde_line *l = &E->L->lines[cui__mde_line_of(E->L, s0)];
@@ -1402,9 +1451,9 @@ static bool cui__mde_in_fence(const cui__mde_layout *L, int k) {
 /* The marks of a comment in a language; close is NULL when it ends with the line. False: none are known. */
 static bool cui__mde_comment_marks(const char *lang, const char **open, const char **close) {
     static const struct { const char *langs, *open, *close; } more[] = {   /* beyond the languages that are highlighted */
-        { " ruby rb crystal cr elixir ex exs perl pl r julia jl nim toml ini conf dockerfile makefile make cmake zsh fish console powershell ps1 graphql nix tcl awk ", "#", NULL },
-        { " java kotlin kt swift scala php csharp cs c# dart zig objc objective-c groovy jsonc json5 jsx tsx scss less glsl hlsl wgsl proto d v solidity ", "//", NULL },
-        { " lua haskell hs elm ada vhdl ", "--", NULL },
+        { " ruby rb hcl terraform tf crystal cr elixir ex exs perl pl r julia jl nim toml ini conf dockerfile makefile make cmake zsh fish console powershell ps1 graphql nix tcl awk ", "#", NULL },
+        { " java fsharp fs kotlin kt swift scala php csharp cs c# dart zig objc objective-c groovy jsonc json5 jsx tsx scss less glsl hlsl wgsl proto d v solidity ", "//", NULL },
+        { " lua plsql mysql pgsql postgresql sqlite haskell hs elm ada vhdl ", "--", NULL },
         { " lisp clojure clj scheme racket elisp asm nasm ", ";", NULL },
         { " tex latex erlang erl matlab prolog ", "%", NULL },
         { " css ", "/*", "*/" },
@@ -1460,22 +1509,6 @@ static void cui__mde_comment_lines(cui__mde *E, int k0, int k1, const char *mark
     }
     cui__mde_out_at(&w, b);
     cui__mde_out_done(E, &w, a, b, 3);
-}
-
-/* The comment that [a, b) is in, marks and all. fence: that of the code to look in, -1 for the text. */
-static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int fence, const char *open, const char *close, int *from, int *to) {
-    int no = (int)strlen(open), nc = (int)strlen(close), least = fence >= 0 ? E->L->lines[fence].end : 0;
-    for (int i = CUI_MIN(a, E->len - no); i >= least; i--) {
-        if (memcmp(E->buf + i, open, (size_t)no) || (fence < 0 && E->L->html[i] != CUI__TK_COMMENT)) continue;
-        for (int j = i + no; j + nc <= E->len; j++) {
-            if (memcmp(E->buf + j, close, (size_t)nc)) continue;
-            *from = i;
-            *to = j + nc;
-            return *to >= b && (fence < 0 || E->L->lines[cui__mde_line_of(E->L, j)].fence == fence);
-        }
-        return false;
-    }
-    return false;
 }
 
 /* Takes the marks of the comment [a, b) away, each with its space, or with its line when it has one to itself. */
@@ -1565,7 +1598,7 @@ static bool cui__mde_is_item(const cui__md_source_line *m, cui__mde_list_kind wa
 
 /* Whether a command for text lines changes this one. Among others an empty line stays empty. */
 static bool cui__mde_takes(const cui__mde_line *l, bool alone) {
-    return !cui__mde_code(l) && l->m.kind != CUI__MDL_COMMENT && l->m.kind != CUI__MDL_RULE && l->m.kind != CUI__MDL_ALERT && l->m.kind != CUI__MDL_UNDERLINE && (alone || l->m.kind != CUI__MDL_BLANK);
+    return !l->table && !cui__mde_code(l) && l->m.kind != CUI__MDL_COMMENT && l->m.kind != CUI__MDL_RULE && l->m.kind != CUI__MDL_ALERT && l->m.kind != CUI__MDL_UNDERLINE && (alone || l->m.kind != CUI__MDL_BLANK);
 }
 
 /* Makes the selected lines headings of a level, or plain text again (0). */
@@ -1840,6 +1873,12 @@ static void cui__mde_row_end(cui__mde *E, bool end) {
 }
 
 /* Caret motion. Returns whether the x for up and down is kept. */
+/* To the left or to the right, past the spaces around the text of a cell. */
+static void cui__mde_step(cui__mde *E, int to, int dir, bool extend) {
+    cui__mde_move(E, to, extend);
+    cui__mde_move(E, cui__mde_cell_at(E->L, &E->L->lines[cui__mde_line_of(E->L, E->st->ed.cursor)], E->st->ed.cursor, dir), extend);
+}
+
 static bool cui__mde_move_keys(cui__mde *E) {
     cui_edit_state *e = &E->st->ed;
     cui_ctx *ui = E->ui;
@@ -1848,9 +1887,9 @@ static bool cui__mde_move_keys(cui__mde *E) {
         for (int rep = ui->kpressed[dir < 0 ? CUI_KEY_LEFT : CUI_KEY_RIGHT]; rep > 0; rep--) {
             int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
             if (E->line_mod) cui__mde_row_end(E, dir > 0);
-            else if (E->word_mod) cui__mde_move(E, dir < 0 ? cui__edit_word_left(E->buf, e->cursor) : cui__edit_word_right(E->buf, E->len, e->cursor), shift);
+            else if (E->word_mod) cui__mde_step(E, dir < 0 ? cui__edit_word_left(E->buf, e->cursor) : cui__edit_word_right(E->buf, E->len, e->cursor), dir, shift);
             else if (!shift && s1 > s0) cui__mde_move(E, dir < 0 ? s0 : s1, false);
-            else cui__mde_move(E, dir < 0 ? cui__mde_prev(E, e->cursor) : cui__mde_next(E, e->cursor), shift);
+            else cui__mde_step(E, dir < 0 ? cui__mde_prev(E, e->cursor) : cui__mde_next(E, e->cursor), dir, shift);
         }
     }
     int rows = (int)ui->kpressed[CUI_KEY_DOWN] - (int)ui->kpressed[CUI_KEY_UP];
@@ -1922,7 +1961,7 @@ static void cui__mde_edit_keys(cui__mde *E) {
     if (cui__mde_shortcut(E, CUI_KEY_X, true)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
     if (cui__mde_shortcut(E, CUI_KEY_E, false)) cui__mde_toggle(E, CUI__MD_CODE, "`");
     if (cui__mde_shortcut(E, CUI_KEY_K, false)) cui__mde_link(E);
-    if (cui__mde_shortcut(E, CUI_KEY_SLASH, false)) cui__mde_comment(E);
+    if (cui__mde_shortcut(E, CUI_KEY_SLASH, E->shift && (E->mods & CUI_MOD_SUPER))) cui__mde_comment(E);   /* on many keyboards / is Shift+7, and macOS reports it as such */
     cui__mde_delete_keys(E);
     for (int rep = ui->kpressed[CUI_KEY_ENTER]; rep > 0 && !E->prim; rep--) {
         if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);

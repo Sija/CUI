@@ -1137,7 +1137,7 @@ int cui__md_table_cols(const char *head, int nh, const char *delim, int nd, uint
 /* The cells of a table's row, as offsets in it. Returns how many; 0: more than the view has columns. */
 typedef struct {
     int n, npipes, pipes[CUI__MD_MAX_COLS + 1];
-    struct { int from, to, a, b; } cells[CUI__MD_MAX_COLS + 2];   /* from pipe to pipe, and the text in it: [b, b) when it is empty */
+    struct { int from, to, a, b; } cells[CUI__MD_MAX_COLS + 2];   /* from pipe to pipe, and the text in it: when it is empty, a place for it behind a space */
     bool lead, trail;                /* a | in front of the first, and after the last */
 } cui__md_row;
 int cui__md_row_cells(const char *s, int n, cui__md_row *row);

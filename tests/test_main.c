@@ -16987,8 +16987,8 @@ static void mde_set(cui_ctx *ui, mde_ctx *c, const char *s) {
     cui_focus_id(ui, cui_make_id(ui, "md"));
     run(ui, build_mde, c, 1);
     key(ui, build_mde, c, CUI_KEY_HOME, CUI_MOD_CTRL);
-    for (int i = 0; i < a;) { i++; if (((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, 0); }
-    for (int i = a; i < b;) { i++; if (((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, CUI_MOD_SHIFT); }
+    for (int i = 0; i < a;) { i++; if (c->r.cursor < a && ((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, 0); }
+    for (int i = a; i < b;) { i++; if (c->r.cursor < b && ((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, CUI_MOD_SHIFT); }
     CHECK(c->r.anchor == a && c->r.cursor == b);
 }
 static bool mde_is(const mde_ctx *c, const char *want) {
@@ -17576,6 +17576,7 @@ static void test_markdown_editor_toolbar(void) {
         { "{a\n```\nx}\ny\n```\nb", "Quote", "{> a\n> ```\n> x}\n> y\n> ```\nb" },   /* code as a whole */
         { "```\n{x\ny}\n```", "Quote", "```\n{x\ny}\n```" }, { "```\nx\n{```\nb}", "Quote", "```\nx\n{```\nb}" },
         { "a {![b](u)} c", "Link", "a [![b](u)](|) c" },
+        { "^ a| ^ b ^\n^-^-^", "Bulleted list", "^ a| ^ b ^\n^-^-^" },   /* nor is a row of a table */
         { "---\na: b\n---\n{x\n---}", "Bulleted list", "---\na: b\n---\n{- x\n---}" },   /* an underline is no item */
     };
     for (int i = 0; i < (int)(sizeof t / sizeof t[0]); i++) {
@@ -17748,6 +17749,34 @@ static void test_markdown_editor_tables(void) {
         CHECK((fabsf(a - b) < 0.6f) == cases[i].same);
         if ((fabsf(a - b) < 0.6f) != cases[i].same) printf("    %s: %g %g\n", cases[i].a, a, b);
     }
+    /* the spaces around a text are not part of it: they move nothing, and the caret does not stop in them */
+    static const char *const padded[][2] = {
+        { "^ a      ^ |b ^\n^-^-^", "^ a ^ |b ^\n^-^-^" }, { "^      |a ^ b ^\n^-^-^", "^ |a ^ b ^\n^-^-^" }, { "^ |a      ^ b ^\n^-:^-^", "^ |a ^ b ^\n^-:^-^" },
+        { "^ |a      ^ b ^\n^:-:^-^", "^ |a ^ b ^\n^:-:^-^" }, { "^ a\t\t^ |b ^\n^-^-^", "^ a ^ |b ^\n^-^-^" }, { "^a^|b^\n^-^-^", "^ a ^ |b ^\n^-^-^" },
+    };
+    for (int i = 0; i < (int)(sizeof padded / sizeof padded[0]); i++) CHECK_NEAR(mde_caret_at(ui, &c, padded[i][0]).x, mde_caret_at(ui, &c, padded[i][1]).x, 0.6f);
+    static const mde_case steps[] = {
+        { "^ a|  ^  b ^\n^-^-^", CUI_KEY_RIGHT, 0, "^ a  ^  |b ^\n^-^-^" }, { "^ a  ^  |b ^\n^-^-^", CUI_KEY_LEFT, 0, "^ a|  ^  b ^\n^-^-^" },
+        { "^ |a ^ b ^\n^-^-^", CUI_KEY_LEFT, 0, "|^ a ^ b ^\n^-^-^" }, { "|^ a ^ b ^\n^-^-^", CUI_KEY_RIGHT, 0, "^ |a ^ b ^\n^-^-^" },
+        { "^ a ^ b| ^\n^-^-^", CUI_KEY_RIGHT, 0, "^ a ^ b ^|\n^-^-^" }, { "^ a ^ b ^|\n^-^-^", CUI_KEY_LEFT, 0, "^ a ^ b| ^\n^-^-^" },
+        { "^ a| ^  ^ b ^\n^-^-^-^", CUI_KEY_RIGHT, 0, "^ a ^ | ^ b ^\n^-^-^-^" }, { "a| ^ b\n-^-", CUI_KEY_RIGHT, 0, "a ^ |b\n-^-" },   /* an empty one has a place too */
+        { "^ a| ^ b ^\n^-^-^", CUI_KEY_RIGHT, CUI_MOD_SHIFT, "^ a{ ^ }b ^\n^-^-^" }, { "^ a| ^ b", CUI_KEY_RIGHT, 0, "^ a |^ b" },       /* no table */
+    };
+    mde_cases(ui, &c, steps, (int)(sizeof steps / sizeof steps[0]));
+    static const struct { float dx; const char *after; } clicks[] = { { 60, "^ ax| ^ b ^\n^-^-^" }, { -5, "^ x|a ^ b ^\n^-^-^" } };
+    for (int i = 0; i < 2; i++) {   /* beside the text, in its cell */
+        cui_rect at = mde_caret_at(ui, &c, "^ |a ^ b ^\n^-^-^");
+        click_at(ui, build_mde, &c, at.x + clicks[i].dx, at.y + at.h / 2);
+        type(ui, build_mde, &c, "x");
+        CHECK(mde_is(&c, clicks[i].after));
+    }
+    /* typed spaces are there before the next letter is */
+    float sp = mde_caret_at(ui, &c, "^ a| ^ b ^\n^-^-^").x;
+    type(ui, build_mde, &c, " ");
+    run(ui, build_mde, &c, 1);
+    CHECK(g_mde_caret.x > sp + 1);
+    type(ui, build_mde, &c, "c");
+    CHECK(mde_is(&c, "^ a c| ^ b ^\n^-^-^"));
     /* the table is as wide as the editor, whatever is in it */
     float end = mde_caret_at(ui, &c, "^ a ^ b ^|\n^-^-^").x;
     CHECK_NEAR(mde_caret_at(ui, &c, "^ a longer text ^ b ^ c ^|\n^-^-^-^").x, end, 0.6f);
@@ -17781,6 +17810,7 @@ static void test_markdown_editor_tables(void) {
         { "^ a ^ {b} ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ [b](|) ^\n^-^-^" },
         { "^ a ^ [b](u|) ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ b| ^\n^-^-^" },
         { "^ {a ^ b} ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ {a ^ b} ^\n^-^-^" },                           /* not over two */
+        { "^ `a` ^ | ^\n^-^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ `a` ^ **|** ^\n^-^-^" },
         { "^ a ^ b ^\n^{-}^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ a ^ b ^\n^{-}^-^" },                           /* nor the dashes */
     };
     mde_cases(ui, &c, edits, (int)(sizeof edits / sizeof edits[0]));
@@ -17796,7 +17826,7 @@ static void test_markdown_editor_tables(void) {
     float x0 = mde_caret_at(ui, &c, "^ a ^ |b ^\n^-^-^\n^ c ^ d ^").x;
     mde_set(ui, &c, "^ a ^ b ^\n^-^-^\n^ c| ^ d ^");
     type(ui, build_mde, &c, "cccc");
-    for (int i = 0; i < 3; i++) key(ui, build_mde, &c, CUI_KEY_RIGHT, 0);
+    key(ui, build_mde, &c, CUI_KEY_RIGHT, 0);   /* past the spaces and the line */
     run(ui, build_mde, &c, 1);
     CHECK(mde_is(&c, "^ a ^ b ^\n^-^-^\n^ ccccc ^ |d ^") && g_mde_caret.x > x0 + 5);
     key(ui, build_mde, &c, CUI_KEY_UP, 0);
@@ -17841,6 +17871,8 @@ static void test_markdown_editor_comments(void) {
         mde_cases(ui, &c, &back, 1);
     }
     static const mde_case once[] = {
+        { "<!-- a <!-- b| -->", TOGGLE, "a <!-- b|" },                 /* it began with the first mark */
+        { "<!-- a -->\n<!-- b| -->", TOGGLE, "<!-- a -->\nb|" },
         { "a <!-- b| --> c", TOGGLE, "a b| c" },                       /* the comment that the caret is in, */
         { "<!-- a\n\nb|\n\nc -->", TOGGLE, "a\n\nb|\n\nc" },           /* however long */
         { "<!--\na|\n-->\nb", TOGGLE, "a|\nb" },
@@ -17850,10 +17882,19 @@ static void test_markdown_editor_comments(void) {
         { "```c\n{// a\nb}\n```", TOGGLE, "```c\n// {// a\n// b}\n```" },   /* not all of them are one */
         { "```json\na|\n```", TOGGLE, "```json\na|\n```" },            /* has none */
         { "```\na|\n```", TOGGLE, "```\na|\n```" },
+        { "a <!-- b|c --> d", CUI_KEY_B, CUI_MOD_PRIMARY, "a <!-- b|c --> d" },   /* in a comment there are no styles and links */
+        { "a <!-- {bc} --> d", CUI_KEY_K, CUI_MOD_PRIMARY, "a <!-- {bc} --> d" },
+        { "{a <!-- b --> c}", CUI_KEY_B, CUI_MOD_PRIMARY, "**{a <!-- b --> c}**" },
+        { "a <!-- * --> b* {c}", CUI_KEY_I, CUI_MOD_PRIMARY, "a <!-- * --> b* *{c}*" },
         { "--|-\na: b\n---", TOGGLE, "--|-\na: b\n---" },
     };
     mde_cases(ui, &c, once, (int)(sizeof once / sizeof once[0]));
 #undef TOGGLE
+#ifdef __APPLE__
+    mde_set(ui, &c, "a|");   /* / is Shift+7 on many keyboards */
+    key(ui, build_mde, &c, CUI_KEY_SLASH, CUI_MOD_PRIMARY | CUI_MOD_SHIFT);
+    CHECK(mde_is(&c, "<!-- a| -->"));
+#endif
     c.ro = true;
     snprintf(c.buf, sizeof c.buf, "a");
     key(ui, build_mde, &c, CUI_KEY_SLASH, CUI_MOD_PRIMARY);

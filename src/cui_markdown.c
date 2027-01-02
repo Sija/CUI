@@ -185,7 +185,7 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
 
 /* Parses inline markdown into styled runs. tail: the text is still arriving
  * and this is its end, so unclosed markers render as if closed. source: for the
- * editor, which shows comments too. */
+ * editor, where comments are text. */
 static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, bool source) {
     md_inline out;
     memset(&out, 0, sizeof out);
@@ -204,7 +204,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
     int stack[32], nb = 0;            /* open [ and ![ tokens */
     int no_tick[MD_MAX_TICKS + 1];    /* no closing run of this length at or after */
     for (int k = 0; k <= MD_MAX_TICKS; k++) no_tick[k] = n + 1;
-    bool no_comment = source;
+    bool no_comment = false;
     int i = 0, ts = 0;
 #define MD_FLUSH() do { if (i > ts) md_add(&T, TK_TXT, s + ts, i - ts); } while (0)
     while (i < n) {
@@ -312,6 +312,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
             int e;
             if (!no_comment && md_comment_mark(s + i, n - i)) {
                 e = md_comment_end(s, n, i + 2);
+                if (e > 0 && source) { i = e; continue; }   /* marks in it are none */
                 if (e > 0 || tail) {
                     MD_FLUSH();
                     bool gap = i == 0 || md_ws((unsigned char)s[i - 1]);
@@ -1280,8 +1281,8 @@ int cui__md_row_cells(const char *s, int n, cui__md_row *row) {
         int a = c + row->lead > 0 ? row->pipes[c + row->lead - 1] + 1 : T.off, b = c + row->lead < np ? row->pipes[c + row->lead] : T.off + T.len;
         md_line C = md_trim((md_line){ s + a, b - a, a });
         row->cells[c].from = a; row->cells[c].to = b;
-        row->cells[c].a = C.len > 0 ? C.off : b;
-        row->cells[c].b = C.len > 0 ? C.off + C.len : b;
+        row->cells[c].a = C.len > 0 ? C.off : a + (b > a);
+        row->cells[c].b = row->cells[c].a + C.len;
     }
     return row->n;
 }
@@ -1635,7 +1636,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             md_space(c, md_gap_before(c, b, prev, BK_LIST, 0));
             i = md_list(c, b, L, n, i, &w);
             prev = BK_LIST;
-        } else if (!unclosed && md_comment_open(T) && !(unclosed = (next = md_comment(c, L, n, i, &content)) == 0)) {
+        } else if (!unclosed && md_comment_open(T) && (next = md_comment(c, L, n, i, &content)) > 0) {
             if (!md_blank(content)) {
                 md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
                 w = md_paragraph(c, b, &content, 1);
@@ -1647,6 +1648,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             i = md_table(c, b, L, n, i, level, align, &w);
             prev = BK_TABLE;
         } else {   /* paragraph, or a setext heading */
+            unclosed |= md_comment_open(T);
             int j = i + 1, setext = 0;
             while (j < n && !md_blank(L[j])) {
                 if (md_indent(L[j], NULL) < 4 && (setext = md_setext(L[j])) > 0) break;
