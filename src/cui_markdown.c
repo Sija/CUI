@@ -937,14 +937,14 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
             while (q + 1 < p->n && p->seg[q + 1].key == s->key && p->seg[q + 1].line == s->line) q++;
             float kh = f->mono_size * 1.5f;
             cui_rect r = { x + 1, top + (f->lh - kh) * 0.5f, p->seg[q].x + p->seg[q].w - s->x - 2, kh };
-            cui_draw_rect_border(ui, r, CUI_CORNERS(5), p->key_bg, p->key_edge, 1);
+            cui_draw_rect_border(ui, r, CUI_CORNERS(5), p->key_bg, s->link >= 0 ? cui_mix(p->key_edge, col, 0.35f + 0.65f * hv) : p->key_edge, 1);
         }
         float tx = x + s->lead;
         int v0 = ui->dl.vtx_count;
         cui__draw_text_line(ui, font, size, tx, base - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
         if (s->style & MS_EM) cui__shear_text(ui, v0, base);
         if (s->style & MS_STRIKE) cui_draw_rect(ui, (cui_rect){ x, base - f->size * 0.3f, s->w, th }, CUI_CORNERS(0), col);
-        if (s->link >= 0) {   /* a key has no underline, its edge is there */
+        if (s->link >= 0) {   /* a key has no underline, its edge shows the link */
             float a = s->key ? 0 : p->underline_rest ? 0.8f + 0.2f * hv : 0.35f + 0.65f * hv;
             cui_draw_rect(ui, (cui_rect){ x, base + CUI_MAX(1.5f, size * 0.14f), s->w, th }, CUI_CORNERS(0), cui_alpha(col, a));
             /* one ring around all pieces of the link in this line */
@@ -1989,7 +1989,11 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
             md_inline *in = &cells[r * ncols + k];
             bool last = tail && k == rowc[r] - 1;
             *in = md_parse_inline(ui, raw[k].s, raw[k].len, last, false);
-            if (r > 0) md_split_html(ui, in, raw[k].s, raw[k].len, raw[k].len, last);   /* the titles are plain text */
+            md_split_html(ui, in, raw[k].s, raw[k].len, raw[k].len, last);
+            for (int q = 0; r == 0 && q < in->nruns; q++) {   /* the titles are plain text, but without the tags of a key */
+                in->runs[q].style &= (uint8_t)~(MS_HTML | MS_IN_HTML | MS_KEY);
+                if (in->runs[q].key) in->runs[q].pads = in->runs[q].key = 0;
+            }
             float w = md_runs_width(ui, in, r == 0 ? &hf : &f);
             if (r == 0) { floor_w[k] = w + 16; colw[k] = w + 16; }
             else colw[k] = CUI_MAX(colw[k], w + 16);

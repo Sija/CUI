@@ -17786,7 +17786,7 @@ static void test_markdown_keys(void) {
         { "<kbd>a *b* `c` &lt;</kbd>", 1, 4 }, { "<kbd>\n a\nb\n</kbd>", 1, 2 }, { "<kbd>a<br>b</kbd>", 2, 2 },
         { "<kbd><kbd>a</kbd>+<kbd>b</kbd></kbd>c", 2, 4 }, { "<kbd></kbd>x<kbd> </kbd>", 0, 1 },
         { "# <kbd>a</kbd>", 1, 1 }, { "> **[<kbd>a</kbd>](u)**", 1, 1 }, { "1<kbd>a</kbd>2", 1, 3 },
-        { "<div>\n<kbd>a</kbd>\n</div>", 1, 12 }, { "<details><summary><kbd>a</kbd></summary></details>", 1, 1 },
+        { "<div>\n<kbd>a</kbd>\n</div>", 1, 12 }, { "- <kbd>a b</kbd>", 1, 2 }, { "<details><summary><kbd>a</kbd></summary></details>", 1, 1 },
         { "<kbd>a", 0, 6 }, { "a</kbd>", 0, 7 }, { "`<kbd>a</kbd>`", 0, 12 }, { "\\<kbd>a</kbd>", 0, 12 }, { "<kbdx>a</kbdx>", 0, 14 },
         { "<kbd>a<!-- </kbd> -->", 0, 6 },
         { "x <k", 0, 1, true }, { "x <kbd", 0, 1, true }, { "x <kbd>a", 1, 2, true }, { "x <kbd>a</kb", 1, 2, true }, { "x <kbd><kbd>a", 1, 2, true },
@@ -17802,6 +17802,30 @@ static void test_markdown_keys(void) {
         if (boxes != 4 * cases[i].keys || glyphs(ui) != cases[i].letters) printf("    [%s] %d keys, %d letters\n", cases[i].text, boxes / 4, glyphs(ui));
         cui_destroy(ui);
     }
+}
+/* A key in the title of a column, which is plain text, and one that is a link. */
+static void test_markdown_keys_elsewhere(void) {
+    static const char *const titles[] = { "| <kbd>ab</kbd> | c |\n|---|---|\n| d | <kbd>e</kbd> |", "| ab | c |\n|---|---|\n| d | <kbd>e</kbd> |" };
+    int n[2];
+    for (int i = 0; i < 2; i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { titles[i] };
+        run(ui, build_md_details, &t, 3);
+        n[i] = glyphs(ui);
+        cui_destroy(ui);
+    }
+    CHECK(n[0] == n[1] && n[0] == 5);
+    cui_color edge[2];
+    static const char *const keys[] = { "<kbd>a</kbd>", "[<kbd>a</kbd>](u)" };
+    for (int i = 0; i < 2; i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { keys[i] };
+        run(ui, build_md_details, &t, 3);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0) edge[i] = dd->vertices[q].border_color;
+        cui_destroy(ui);
+    }
+    CHECK(memcmp(&edge[0], &edge[1], sizeof edge[0]) != 0);
 }
 /* A URL in a tag ends at its quote or bracket. */
 static void test_markdown_tag_links(void) {
@@ -17928,6 +17952,7 @@ static void test_markdown_anchors(void) {
         { "#a--b_c", "A & b_c\n===" GAP, 1 },
         { "#x-1", "# X" GAP "# X" GAP, 2 },
         { "#a-link-tag", "# A [link](u) <b>tag</b>" GAP, 1 },
+        { "#keys-esc", "# Keys <kbd> Esc </kbd>" GAP, 1 },
         { "#%C5%BC%C3%B3%C5%82w", "# \xc5\xbb\xc3\x93\xc5\x81W" GAP, 1 },
         { "#in-a-quote", "> - # In a quote" GAP, 1 },
         { "#", "# X" GAP, 0 },
@@ -23603,6 +23628,7 @@ int main(void) {
     test_markdown_tag_links();
     test_markdown_link_ring();
     test_markdown_keys();
+    test_markdown_keys_elsewhere();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_open_line();
