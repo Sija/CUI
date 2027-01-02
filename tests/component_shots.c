@@ -1476,7 +1476,7 @@ static void body_markdown_editor(cui_ctx *ui) {
         "\n"
         "- [x] book the room by the harbour, the one with the blue door and the view over the boats\n"
         "- [ ] ask about `late check-in`\n"
-        "   1. call after six\n"
+        "   1. call after <b title=\"in the evening\">six</b>\n"
         "\n"
         "> [!WARNING]\n"
         "> The ferry does not run in strong wind.\n"

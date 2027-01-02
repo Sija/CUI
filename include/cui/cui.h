@@ -2074,8 +2074,8 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * Headings are larger, bold, italic, struck text, links and code look the
  * part, fenced code is highlighted and a quote that begins with [!NOTE],
  * [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an alert in its color.
- * Front matter, YAML between two --- at the top, is highlighted too. The marks
- * stay, in a quieter color. Lines wrap, those of a list item or a quote under
+ * Front matter, YAML between two --- at the top, is highlighted too, and so are
+ * HTML tags and comments in the text. The marks stay, in a quieter color. Lines wrap, those of a list item or a quote under
  * its text. An edit that would not fit in the capacity is refused whole
  * (r.refused). Keys when focused, on top of those of a text area: Ctrl+B,
  * Ctrl+I and Ctrl+E make the selection or the word at the caret bold, italic

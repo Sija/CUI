@@ -17550,6 +17550,76 @@ static void test_markdown_editor_toolbar(void) {
     cui_destroy(ui);
 }
 
+/* Tags and comments are in the colors of code, and nothing that only looks like one is. */
+static void test_markdown_editor_html(void) {
+    printf("markdown editor: HTML in the text\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    const cui_color colors[] = { cui_oklch(0.52f, 0.20f, 305, 1), cui_oklch(0.52f, 0.11f, 200, 1), cui_oklch(0.52f, 0.14f, 150, 1), cui_color_of(ui, CUI_COLOR_FOREGROUND) };
+    static const struct { const char *text; int n[4]; } cases[] = {   /* letters in the color of names, attributes, values and plain text */
+        { "a <b>x</b>", { 2, 0, 0, 2 } },
+        { "<a href=\"u\" b c='>'>x</a >", { 2, 6, 6, 1 } },
+        { "<a b = c>x<br/>", { 3, 2, 0, 1 } },
+        { "x <br> y", { 2, 0, 0, 2 } },
+        { "# <b>x", { 1, 0, 0, 1 } },
+        { "**<b>x</b>** *<i>*", { 3, 0, 0, 1 } },
+        { "<!doctype html>x", { 7, 4, 0, 1 } },
+        { "<!-- <b> `c` -->y", { 0, 0, 0, 1 } },
+        { "<!-- a\nb -->y", { 0, 0, 0, 1 } },
+        { "<a\nb=\"c\nd\">x", { 1, 1, 4, 1 } },
+        { "<a\r\nb=\"c\r\nd\">x", { 1, 1, 4, 1 } },
+        { "> <a\n> b=\"c\n> d\">x", { 1, 1, 4, 0 } },   /* the rest of a quote is quieter */
+        { "> <!-- a\n> b\n> -->", { 0, 0, 0, 0 } },
+        { "a < b and b > c", { 0, 0, 0, 9 } },
+        { "<https://a.b>", { 0, 0, 0, 11 } },             /* links */
+        { "[x](<b>)", { 0, 0, 0, 1 } },
+        { "<a@b.c>", { 0, 0, 0, 7 } },
+        { "\\<b>x", { 0, 0, 0, 4 } },
+        { "\\\\<b>x", { 1, 0, 0, 2 } },
+        { "`<b>`", { 0, 0, 0, 3 } },
+        { "    <b>", { 0, 0, 0, 3 } },
+        { "```\n<b>\n```", { 0, 0, 0, 3 } },
+        { "10. a\n    > ```\n    > <b>\n    > ```\n    > <b>", { 1, 0, 0, 4 } },   /* a fence ends with its mark, */
+        { "- ```\n  <b>\n<i>", { 1, 0, 0, 3 } },                                  /* with its item, */
+        { "   ```\n<b>\n    ```\n<b>", { 0, 0, 0, 9 } },                          /* and not with a mark that far in */
+        { "- a\n# b\n    <b>", { 0, 0, 0, 5 } },                                 /* no list after the heading, so it is code */
+        { "-     <b>", { 0, 0, 0, 3 } },
+        { "<b", { 0, 0, 0, 2 } },                        /* not closed */
+        { "<a b=\"c>d", { 0, 0, 0, 8 } },
+        { "<!-- x <b>", { 1, 0, 0, 5 } },
+        { "<!-- x\n\n-->", { 0, 0, 0, 8 } },
+        { "</b c>", { 0, 0, 0, 5 } },                    /* not by the rules */
+        { "<b/ >", { 0, 0, 0, 4 } },
+        { "<a 'b'>", { 0, 0, 0, 6 } },
+        { "<a b=>", { 0, 0, 0, 5 } },
+        { "<1>", { 0, 0, 0, 3 } },
+        { "<!>", { 0, 0, 0, 3 } },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        snprintf(c.buf, sizeof c.buf, "%s", cases[i].text);
+        run(ui, build_mde, &c, 2);
+        for (int k = 0; k < 4; k++) {
+            int got = text_in_color(ui, colors[k]) / 4;
+            CHECK(got == cases[i].n[k]);
+            if (got != cases[i].n[k]) printf("    [%s] color %d: %d letters, not %d\n", cases[i].text, k, got, cases[i].n[k]);
+        }
+    }
+    /* over wrapped rows */
+    c.width = 90;
+    snprintf(c.buf, sizeof c.buf, "<abcdefghijkl mnopqrstuvwxyz=\"abcdefghijklmnop\">");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, colors[0]) == 12 * 4 && text_in_color(ui, colors[1]) == 14 * 4 && text_in_color(ui, colors[2]) == 18 * 4);
+    c.width = 0;
+    /* as it is typed, beside a paragraph that stays as it is */
+    mde_set(ui, &c, "<i>\n\n<b|\n\n<u>");
+    CHECK(text_in_color(ui, colors[0]) == 2 * 4);
+    type(ui, build_mde, &c, ">");
+    run(ui, build_mde, &c, 1);
+    CHECK(mde_is(&c, "<i>\n\n<b>|\n\n<u>") && text_in_color(ui, colors[0]) == 3 * 4);
+    cui_destroy(ui);
+}
+
 static void test_markdown_editor_stress(void) {
     printf("markdown editor: a long text, random input\n");
     cui_ctx *ui = new_ctx();
@@ -17591,7 +17661,7 @@ static void test_markdown_editor_stress(void) {
                                     CUI_KEY_DOWN, CUI_KEY_HOME, CUI_KEY_END, CUI_KEY_PAGE_UP, CUI_KEY_PAGE_DOWN, CUI_KEY_A, CUI_KEY_C, CUI_KEY_V,
                                     CUI_KEY_X, CUI_KEY_Z, CUI_KEY_Y, CUI_KEY_B, CUI_KEY_I, CUI_KEY_E, CUI_KEY_K };
     static const char *texts[] = { "a", "*", "**", "`", "```", "_", "~~", "# ", "- ", "1. ", "> ", "[", "](u)", "\xc3\xa9", "\xf0\x9f\x98\x80", " ", "\t", "---", "===",
-                                   "[ ] ", "&amp;", "\\", "longer words here ", "9. ", "> [!TIP]", "   ", "---\na: b\n---\n" };
+                                   "[ ] ", "&amp;", "\\", "longer words here ", "9. ", "> [!TIP]", "   ", "---\na: b\n---\n", "<b>", "<a b=\"", "<!--", "-->" };
     unsigned rng = 4242u;
     bool ok = true;
     for (int f = 0; f < 12000; f++) {
@@ -22670,6 +22740,7 @@ int main(void) {
     test_markdown_editor_layout();
     test_markdown_editor_links();
     test_markdown_editor_toolbar();
+    test_markdown_editor_html();
     test_markdown_editor_stress();
     test_code_editor_indented_text();
     test_rich_editor();
