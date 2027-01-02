@@ -18390,6 +18390,15 @@ static void test_markdown_editor_tables(void) {
     CHECK(mde_is(&c, "^a|^b^\n^-^-^"));
     key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY | CUI_MOD_SHIFT);
     CHECK(mde_is(&c, "^ ax| ^ b ^\n^ - ^ - ^"));
+    for (int room = 7; room >= 1; room--) {   /* they stay out when they do not all fit, and come with the next edit that has room */
+        c.cap = sizeof c.buf;
+        mde_set(ui, &c, "a|^b\n-^-");
+        c.cap = strlen(c.buf) + 1 + (size_t)room;
+        c.any_refused = false;
+        type(ui, build_mde, &c, "x");
+        CHECK(!c.any_refused && mde_is(&c, room >= 4 ? "ax| ^ b\n-^ -" : "ax|^b\n-^-"));
+    }
+    c.cap = sizeof c.buf;
     mde_set(ui, &c, "^ a ^ b ^\n^ - ^ - ^\n|");
     for (const char *ch = "|c|d|"; *ch; ch++) type(ui, build_mde, &c, (char[]){ *ch, 0 });
     CHECK(mde_is(&c, "^ a ^ b ^\n^ - ^ - ^\n^ c ^ d ^|"));

@@ -2080,7 +2080,7 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
 /* Markdown editor: the source of a markdown text, styled where it stands.
  * You own the text: a NUL terminated buffer and its capacity, edited in place.
  * It holds what was typed; only a | of a table that lacks a space beside it
- * gets one when its table is edited.
+ * gets one when its table is edited and the capacity has room for all that lack.
  *
  *     static char note[64 * 1024] = "# Today\n\n- [ ] water the **fern**\n";
  *     cui_markdown_editor_result r = cui_markdown_editor(ui, "note", note, sizeof note, .height = -1);

@@ -936,7 +936,8 @@ static int cui__mde_row_spaces(const cui__mde *E, const cui__mde_line *l, cui__m
     return lacks;
 }
 
-/* Puts a space beside each | of the tables that were edited where there is none, as a part of the edit. */
+/* Puts a space beside each | of the tables that were edited where there is none, as a part of the edit. When there is no room
+ * for all of them they stay out, and the edit stands: a full note could not be edited in such a table otherwise. */
 static void cui__mde_keep_spaces(cui__mde *E) {
     if (!E->edited) return;
     E->edited = false;
