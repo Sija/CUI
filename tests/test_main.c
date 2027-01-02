@@ -17755,6 +17755,108 @@ static void test_markdown_details(void) {
     }
     cui_destroy(ui);
 }
+/* An editor and a view of the same text that share their place, side by side or one of them at a time. */
+typedef struct { char *text; size_t cap; float at; bool edit, view; } md_scroll_test;
+static void build_md_scroll(cui_ctx *ui, void *data) {
+    md_scroll_test *t = data;
+    cui_row(ui, .width = CUI_PX(700), .height = CUI_PX(400)) {
+        if (t->edit) cui_column(ui, .width = CUI_PX(300), .height = CUI_PX(400)) cui_markdown_editor(ui, "ed", t->text, t->cap, .height = -1, .scroll = &t->at);
+        if (t->view) cui_scroll(ui, .id = "area", .width = CUI_PX(400), .height = CUI_PX(400), .pad = 14) cui_markdown(ui, "md", t->text, .scroll = &t->at);
+    }
+}
+static void wheel_at(cui_ctx *ui, md_scroll_test *t, float x, float dy) {
+    cui_input_mouse_move(ui, x, 200);
+    run(ui, build_md_scroll, t, 2);
+    cui_input_scroll(ui, 0, dy);
+    run(ui, build_md_scroll, t, 90);
+}
+static void test_markdown_scroll(void) {
+    printf("markdown: a shared place in the text\n");
+    static char text[32 * 1024];
+    int n = 0;
+    for (int i = 0; i < 60; i++) {
+        n += snprintf(text + n, sizeof text - (size_t)n, "%s %d\n\nsome words that make a text which is long enough to wrap in both of them, and then again\n", i % 3 ? "##" : "- item\n  - item", i);
+        if (i % 7 == 0) n += snprintf(text + n, sizeof text - (size_t)n, "\n<!-- c -->\n> <!-- d -->\n\n<details>\n\na\n\nb\n\nc\n</details> x\n\n```\na\nb\n```\n> q\n> - r\n\n\n");
+    }
+    int lines = 1;
+    for (int i = 0; i < n; i++) lines += text[i] == '\n';
+    cui_ctx *ui = new_ctx();
+    md_scroll_test t = { text, sizeof text, .edit = true, .view = true };
+    run(ui, build_md_scroll, &t, 5);
+    const cui_id md = cui_make_id(ui, "md");
+    float top = cui_get_rect(ui, md).y, h = cui_get_rect(ui, md).h, max = h + 28 - 400;
+    CHECK(t.at == 0);
+    /* the editor leads */
+    float last = 0, y = 0;
+    for (int i = 0; i < 8; i++) {
+        wheel_at(ui, &t, 100, -10);
+        CHECK(t.at > last);
+        CHECK(top - cui_get_rect(ui, md).y > y + 20);
+        last = t.at; y = top - cui_get_rect(ui, md).y;
+    }
+    run(ui, build_md_scroll, &t, 30);
+    CHECK(t.at == last);                                             /* they do not push each other on */
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, y, 0.01f);
+    wheel_at(ui, &t, 100, -10000);
+    CHECK(t.at == (float)lines);
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, max, 1.0f);
+    /* the view leads */
+    wheel_at(ui, &t, 500, 10);
+    CHECK(t.at < (float)lines && t.at > (float)lines - 60);
+    wheel_at(ui, &t, 500, 10000);
+    CHECK(t.at == 0);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    /* one at a time: each goes on where the other was, and comes back to where it was itself */
+    t.view = false;
+    wheel_at(ui, &t, 100, -40);
+    last = t.at;
+    CHECK(last > 5);
+    for (int i = 0; i < 3; i++) {
+        t.view = true; t.edit = false;
+        run(ui, build_md_scroll, &t, 10);
+        float there = cui_get_rect(ui, md).y;
+        CHECK(top - there > 100);
+        CHECK(t.at == last);
+        t.view = false; t.edit = true;
+        run(ui, build_md_scroll, &t, 10);
+        CHECK(t.at == last);
+    }
+    /* what the view scrolls to is the same line that the editor then has, within one */
+    t.view = true; t.edit = false;
+    run(ui, build_md_scroll, &t, 5);
+    wheel_at(ui, &t, 500, -30);
+    last = t.at;
+    t.view = false; t.edit = true;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK(t.at == last);
+    wheel_at(ui, &t, 100, -0.05f);
+    CHECK_NEAR(t.at, last, 1.0f);
+    /* the app sets it; values out of range and a text that fits do no harm */
+    t.view = true;
+    t.at = 1e9f;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, max, 1.0f);
+    t.at = -3;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    t.at = NAN;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK(t.at == 0);
+    /* a page on and its text longer, the place stays */
+    wheel_at(ui, &t, 500, -30);
+    last = t.at; y = cui_get_rect(ui, md).y;
+    strcpy(text + n, "\n\nmore\n\nand more\n");
+    run(ui, build_md_scroll, &t, 30);
+    CHECK(t.at == last);
+    CHECK_NEAR(cui_get_rect(ui, md).y, y, 0.01f);
+    t.at = 2;
+    strcpy(text, "a\n\nb");
+    run(ui, build_md_scroll, &t, 30);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    *text = 0;
+    run(ui, build_md_scroll, &t, 30);
+    cui_destroy(ui);
+}
 static void test_markdown_anchors(void) {
     printf("markdown: links to headings\n");
 #define GAP "\n\na\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng\n\nh\n\ni\n\nj\n\nk\n\nl\n\nm\n\nn\n\n"
@@ -23351,6 +23453,7 @@ int main(void) {
     test_markdown_html();
     test_markdown_anchors();
     test_markdown_details();
+    test_markdown_scroll();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();

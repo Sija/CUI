@@ -899,6 +899,16 @@ Renders your markdown text as native content every frame, straight from your buf
 
 The view wraps to whatever width it gets: words wrap between fonts, a word wider than the line breaks between characters, code blocks scroll sideways and tables let long cells wrap before they scroll sideways. With `.streaming` set, an unclosed `**`, `*`, `~~`, backtick or link at the very end renders as if it were closed, and markers that may still grow wait for the next characters, so a reply never flickers between styles as it arrives; an unclosed code fence runs to the end of the text. `cui_chat_message` renders its text this way with `.markdown = true`, sized to the content, and reports what was clicked through `.markdown_result`.
 
+To show a text in a markdown view and in a [markdown editor](#markdown-editor), give both the same `.scroll`, a `float` of yours. Side by side they then scroll together, and when they take turns, one goes on where the other was. It is a place in the text in lines, 0 for the start and the number of lines for the end, so you can also set it. The view uses it for the scroll area that it is in.
+
+```c
+static float at;
+cui_row(ui, .gap = 12) {
+    cui_column(ui, .width = CUI_FILL) cui_markdown_editor(ui, "note", note, sizeof note, .scroll = &at);
+    cui_scroll(ui, .id = "preview", .width = CUI_FILL, .height = CUI_PX(320)) cui_markdown(ui, "view", note, .scroll = &at);
+}
+```
+
 Links are never opened for you. The result reports the URL of a link clicked or activated this frame (and the one under the pointer), and a link's URL also shows as its tooltip. A task box reports the byte offset of the character between its brackets, its line and the state it was toggled to; `cui_markdown_apply_task` writes that into your text, or you can edit it yourself. Tab moves through the links and task boxes; Enter opens the focused link and Space toggles a box. Text is not selectable, since CUI text has no selection yet; code blocks have their copy button.
 
 ### Code editor

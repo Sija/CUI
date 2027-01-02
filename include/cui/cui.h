@@ -1986,6 +1986,9 @@ typedef struct cui_markdown_opts {
     cui_color color;           /* body text color, default foreground; links then take it too, underlined */
     bool streaming;            /* text is still arriving */
     bool compact;              /* smaller headings and tighter spacing, for chat bubbles */
+    float *scroll;             /* a place in the text, which it shares with a cui_markdown_editor of the same text: where the
+                                * scroll area around the view is, and where that goes when you or the editor change it. In
+                                * lines: 0 is the start, the number of lines the end */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL, also when it goes to a heading; frame memory */
@@ -2096,8 +2099,14 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * or a quote, and ends it on an empty item; Tab and Shift+Tab indent and
  * outdent list items and code, and move the focus elsewhere, or after Esc.
  * Ctrl+Click (or Click when read_only) on a link or an image reports where it
- * goes in `clicked_link`, and one like #some-title goes to that heading. `.toolbar` adds buttons for these and for headings,
- * lists and quotes. On a Mac it is Cmd for Ctrl. */
+ * goes in `clicked_link`, and one like #some-title goes to that heading.
+ * `.toolbar` adds buttons for these and for headings, lists and quotes. On a
+ * Mac it is Cmd for Ctrl. Beside a preview, or in turns with it, give both the
+ * same `.scroll` and they stay at the same place in the text:
+ *
+ *     static float at;
+ *     cui_markdown_editor(ui, "note", note, sizeof note, .height = -1, .scroll = &at);
+ *     cui_scroll(ui, .id = "preview") cui_markdown(ui, "view", note, .scroll = &at); */
 typedef struct cui_markdown_editor_opts {
     int _;
     cui_size width;            /* default fill */
@@ -2107,6 +2116,8 @@ typedef struct cui_markdown_editor_opts {
     bool autofocus;
     bool toolbar;              /* buttons for headings, styles, links, lists, quotes and undo above the text */
     const char *placeholder;   /* shown while the text is empty */
+    float *scroll;             /* a place in the text, which it shares with a cui_markdown of the same text, as there: they
+                                * scroll together side by side, and one goes on where the other was when they take turns */
 } cui_markdown_editor_opts;
 typedef struct cui_markdown_editor_result {
     bool changed;              /* the text changed this frame */

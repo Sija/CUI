@@ -27,6 +27,9 @@ typedef struct {
     float bar_grab, bar_t, focus_t;
     double last_activity;
     bool tab_free;              /* Esc released Tab: the next one moves focus */
+    float line; double line_sy; /* the place shared through .scroll as last heeded or told, and sy then */
+    uint64_t line_frame;        /* the last frame with .scroll */
+    bool line_again;            /* go there again: the layout was not sure yet */
     bool init;
 } cui__mde_state;
 
@@ -1816,6 +1819,49 @@ static void cui__mde_quote(cui__mde *E) {
 
 static void cui__mde_limits(cui__mde *E) { E->max_sy = CUI_MAX(0.0, E->L->height - E->view_h); }
 
+/* Goes to the place shared through .scroll when it changed. It is the line as far down the text as the editor is scrolled,
+ * as in the markdown view. */
+static void cui__mde_follow_scroll(cui__mde *E) {
+    cui__mde_state *st = E->st;
+    const cui__mde_layout *L = E->L;
+    if (!E->o->scroll) return;
+    bool fresh = st->line_frame + 1 != E->ui->frame;   /* not there in the last frame: its size may have changed */
+    st->line_frame = E->ui->frame;
+    if (isnan(*E->o->scroll)) *E->o->scroll = 0;
+    if (!fresh && !st->line_again && *E->o->scroll == st->line) return;
+    st->line = *E->o->scroll;
+    st->line_again = fresh || !E->known;
+    if (st->line_again) cui_request_redraw(E->ui);
+    if (E->max_sy > 0) {
+        if (!(st->line > 0)) st->sy = 0;
+        else if (st->line >= (float)L->nlines) st->sy = E->max_sy;
+        else {
+            const cui__mde_line *l = &L->lines[(int)st->line];
+            double end = (int)st->line + 1 < L->nlines ? l[1].y : L->height;
+            st->sy = (l->y + (end - l->y) * (st->line - floorf(st->line))) / L->height * E->max_sy;
+        }
+    }
+    st->line_sy = st->sy;
+}
+
+/* Tells the place when the editor was scrolled. */
+static void cui__mde_tell_scroll(cui__mde *E) {
+    cui__mde_state *st = E->st;
+    const cui__mde_layout *L = E->L;
+    if (!E->o->scroll || E->max_sy <= 0 || fabs(st->sy - st->line_sy) < 0.5) return;
+    st->line_sy = st->sy;
+    st->line_again = false;
+    if (st->sy < 0.5) st->line = 0;
+    else if (st->sy > E->max_sy - 0.5) st->line = (float)L->nlines;
+    else {
+        double y = st->sy / E->max_sy * L->height;
+        int k = cui__mde_line_at_y(L, y);
+        double top = L->lines[k].y, end = k + 1 < L->nlines ? L->lines[k + 1].y : L->height;
+        st->line = (float)(k + (end > top ? CUI_MAX(0.0, CUI_MIN(0.999, (y - top) / (end - top))) : 0));
+    }
+    *E->o->scroll = st->line;
+}
+
 /* A press places the caret; a double or triple click selects a word or a line. */
 static void cui__mde_press(cui__mde *E, int pos, bool eol) {
     cui__mde_state *st = E->st;
@@ -2574,10 +2620,12 @@ cui_markdown_editor_result cui_markdown_editor_ex(cui_ctx *ui, const char *id_st
     E.shift = (E.mods & CUI_MOD_SHIFT) != 0; E.prim = (E.mods & CUI_MOD_PRIMARY) != 0;
     cui__mde_update(&E);
     cui__mde_limits(&E);
+    cui__mde_follow_scroll(&E);
     cui__mde_pointer(&E);
     if (ui->focus != E.id) st->tab_free = false;
     else if (E.in.keyboard_focused || !E.in.focused) cui__mde_keys(&E);   /* not while its menu or another popup has the keys */
     int first = cui__mde_build(&E);
+    cui__mde_tell_scroll(&E);
     cui__keep_ltr(ui, first);
     ui->text_unshaped = unshaped;
 

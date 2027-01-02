@@ -868,11 +868,73 @@ static void md_paint_rail(cui_ctx *ui, cui_node *n, void *data) {
     cui_draw_rect(ui, (cui_rect){ n->rect.x, n->rect.y, w, n->rect.h }, CUI_CORNERS(w * 0.5f), *c);
 }
 
-typedef struct { float w; } md_root_paint;
+/* What a view keeps to share its place in the text through .scroll. */
+typedef struct {
+    float line;                  /* the shared place as it was last heeded or told */
+    float y;                     /* where the scroll area was then */
+    float told;                  /* the place that the scroll area has moved to */
+    bool follow, moved, laid;    /* it has to go to line; it went to told; its latest layout had the right width */
+    uint64_t frame;              /* built last */
+} md_scroll;
+
+/* A place in the text that is at the top or the bottom of a node. */
+typedef struct md_mark { int off, node; float line; bool bottom; struct md_mark *prev; } md_mark;
+
+typedef struct {
+    float w;
+    md_scroll *scroll;           /* NULL: not shared */
+    cui_id area;
+    const md_mark *marks;        /* the last one first */
+    int nmarks;
+    float lines;                 /* of the whole text */
+} md_root_paint;
+
+/* Finds v in the rising numbers of `from` and the same place in `to`. */
+static float md_map(const float *from, const float *to, int n, float v) {
+    int k = 0;
+    while (k + 1 < n && from[k + 1] <= v) k++;
+    if (k + 1 == n || v <= from[k]) return to[k];
+    return to[k] + (to[k + 1] - to[k]) * (v - from[k]) / (from[k + 1] - from[k]);
+}
+
+/* Goes to the shared place, or finds the one that the scroll area went to. That is the line as far down the view as the
+ * area is scrolled, so that the start and the end of the text are also those of what follows. */
+static void md_share_scroll(cui_ctx *ui, const cui_node *n, const md_root_paint *p) {
+    md_scroll *st = p->scroll;
+    cui_scroll_state *ss = cui_state(ui, p->area, sizeof *ss);
+    float max = ss->content_h - ss->view_h, h = n->rect.h;
+    if (max < 1 || h <= 0) { st->follow = false; st->y = ss->laid_y; return; }
+    if (!st->follow && fabsf(ss->laid_y - st->y) < 0.5f) return;
+    int k = p->nmarks + 2;
+    float *line = cui__frame_alloc(ui, sizeof(float) * (size_t)k * 2), *y = line + k;
+    line[--k] = p->lines; y[k] = h;
+    for (const md_mark *m = p->marks; m; m = m->prev) {
+        const cui_rect *r = &ui->nodes[m->node].rect;
+        line[--k] = m->line;
+        y[k] = CUI_MIN(r->y - n->rect.y + (m->bottom ? r->h : 0), y[k + 1]);
+    }
+    line[0] = y[0] = 0;
+    k = p->nmarks + 2;
+    if (st->follow) {
+        float at = st->line <= 0 ? 0 : st->line >= p->lines ? max : md_map(line, y, k, st->line) / h * max;
+        st->follow = false;
+        st->y = ss->y = ss->ty = cui__clampf(at, 0, max);
+    } else {
+        st->y = ss->laid_y;
+        st->told = st->y < 0.5f ? 0 : st->y > max - 0.5f ? p->lines : md_map(y, line, k, st->y / max * h);
+        st->moved = true;
+    }
+    cui_request_redraw(ui);
+}
+
 static void md_paint_root(cui_ctx *ui, cui_node *n, void *data) {
     md_root_paint *p = data;
     /* laid out for another width than it got: build once more at this one */
-    if (fabsf(n->rect.w - p->w) > 0.5f) ui->animating = true;
+    bool right = fabsf(n->rect.w - p->w) <= 0.5f;
+    if (!right) ui->animating = true;
+    if (!p->scroll) return;
+    p->scroll->laid = right;
+    if (right) md_share_scroll(ui, n, p);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -897,6 +959,9 @@ typedef struct {
     cui_id fold;                 /* the closed details that are being built, 0 outside of them */
     int fold_seq;
     const char *jump;            /* a clicked link to one of them, or NULL */
+    bool share;                  /* keeps marks: where the blocks are in the text */
+    md_mark *marks;              /* the last one first */
+    int nmarks;
     cui_id jump_link, going;     /* the link of jump; one of an earlier frame that is still on its way */
     cui_markdown_result *res;
 } md_ctx;
@@ -1875,6 +1940,29 @@ static int md_comment(const md_ctx *c, const md_line *L, int n, int i, md_line *
     return c->streaming ? n : 0;
 }
 
+/* Notes that a place in the text is at the top or the bottom of a node that is known later, when the view shares its scroll. */
+static md_mark *md_mark_add(md_ctx *c, int off, bool bottom) {
+    if (!c->share) return NULL;
+    md_mark *m = cui__frame_alloc(c->ui, sizeof *m);
+    *m = (md_mark){ off, c->ui->node_count, 0, bottom, c->marks };   /* the node is this one or comes later */
+    c->marks = m; c->nmarks++;
+    return m;
+}
+/* A block is built: its node is the last one. It ends in line `last`, or where the text behind it on that line begins. */
+static void md_mark_end(md_ctx *c, md_mark *top, md_line last, const md_line *rest) {
+    if (!top) return;
+    cui_ctx *ui = c->ui;
+    int node = ui->nodes[cui__current(ui)].last;
+    if (node < top->node) {      /* nothing to see, as of a comment */
+        c->marks = top->prev; c->nmarks--;
+        return;
+    }
+    top->node = node;
+    md_mark *m = md_mark_add(c, rest ? rest->off : last.off, true);
+    m->node = top->node;
+    m->line = rest ? 0 : 1;      /* behind that line */
+}
+
 /* ---- details ---- */
 
 typedef struct { cui__fold_state f; bool open, given; } md_fold;   /* given: how the text has it */
@@ -2076,12 +2164,17 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         if (k) best = md_paragraph(c, b, keep, k);
         return best;
     }
+    md_mark *top = md_mark_add(c, n > 0 ? L[0].off : 0, false);
     int i = b->depth == 0 ? md_front(c, L, n, &best) : 0, prev = i > 0 ? BK_CODE : BK_NONE, next;
     bool unclosed = false, open;   /* unclosed: no comment ends from here on */
     md_line *own = NULL;
+    if (i > 0) md_mark_end(c, top, L[i - 1], NULL);
+    else if (top) { c->marks = top->prev; c->nmarks--; }
     while (i < n) {
         md_line Li = L[i];
         if (md_blank(Li)) { i++; continue; }
+        top = md_mark_add(c, Li.off, false);
+        const md_line *rest = NULL;
         int bytes, ind = md_indent(Li, &bytes);
         md_line T = md_skip(Li, bytes), info, content;
         float w = 0;
@@ -2130,6 +2223,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             if (!md_blank(content)) {   /* the text behind it is a line of its own */
                 if (!own) { own = cui__frame_alloc(ui, sizeof *own * (size_t)n); memcpy(own, L, sizeof *own * (size_t)n); L = own; }
                 own[--i] = content;
+                rest = &own[i];
             }
         } else if (md_details_held(c, Li)) {
             md_space(c, md_gap_before(c, b, prev, BK_DETAILS, 0) + md_body(c).lh);
@@ -2172,9 +2266,17 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
                 i = j;
             }
         }
+        md_mark_end(c, top, L[i > 0 ? i - 1 : 0], rest);
         best = CUI_MAX(best, w);
     }
     return best;
+}
+
+/* The scroll area that the view is in, or -1. */
+static int md_area(cui_ctx *ui) {
+    int area = cui__current(ui);
+    while (area >= 0 && !(ui->nodes[area].flags & CUI_NF_SCROLL_Y)) area = ui->nodes[area].parent;
+    return area;
 }
 
 typedef struct { cui_id link; uint64_t frame; } md_going;   /* a clicked link whose heading is laid out only at that frame */
@@ -2183,8 +2285,7 @@ typedef struct { cui_id link; uint64_t frame; } md_going;   /* a clicked link wh
  * the link is the caller's. */
 static void md_jump(md_ctx *c) {
     cui_ctx *ui = c->ui;
-    int area = cui__current(ui), n = c->ntitles;
-    while (area >= 0 && !(ui->nodes[area].flags & CUI_NF_SCROLL_Y)) area = ui->nodes[area].parent;
+    int area = md_area(ui), n = c->ntitles;
     cui__md_title *titles = cui__frame_alloc(ui, sizeof *titles * (size_t)(n + 1));
     cui_id *ids = cui__frame_alloc(ui, sizeof *ids * (size_t)(n + 1) * 2), *folds = ids + n + 1;
     ids[n] = c->id; folds[n] = 0;
@@ -2269,7 +2370,28 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     if (c.fit) { rn->w = CUI_FIT; rn->self_align = CUI__ALIGN_NOSTRETCH; }
     else rn->w = o->width.kind != CUI_SIZE_FIT ? o->width : CUI_FILL;
     md_root_paint *rp = cui__frame_alloc(ui, sizeof *rp);
+    memset(rp, 0, sizeof *rp);
     rp->w = W;
+    int area = o->scroll ? md_area(ui) : -1;
+    if (area >= 0) {
+        md_scroll *sc = rp->scroll = cui_state(ui, id ^ 0x5C4011u, sizeof *sc);
+        bool fresh = sc->frame + 1 != ui->frame;   /* not there in the last frame */
+        sc->frame = ui->frame;
+        if (isnan(*o->scroll)) *o->scroll = 0;
+        if (!fresh && *o->scroll == sc->line) {
+            if (sc->moved) *o->scroll = sc->line = sc->told;
+        } else {
+            sc->line = *o->scroll;
+            sc->follow = true;
+        }
+        sc->moved = false;
+        if (sc->follow && (fresh || !sc->laid)) {   /* it can go there once it is laid out: do not show it at another place */
+            rn->opacity = 0.001f;
+            cui_request_redraw(ui);
+        }
+        rp->area = ui->nodes[area].id;
+        c.share = true;
+    }
     rn->paint = md_paint_root;
     rn->paint_data = rp;
     cui__open(ui, root);
@@ -2291,6 +2413,14 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
 
     cui_pop_id(ui);
     cui__close(ui);
+    if (c.share) {   /* from offsets to lines; both go down */
+        int at = n - 1;
+        for (md_mark *m = c.marks; m; m = m->prev) {
+            while (at > 0 && lines[at].off > m->off) at--;
+            m->line += (float)at;
+        }
+        rp->marks = c.marks; rp->nmarks = c.nmarks; rp->lines = (float)nlines;
+    }
     if (c.jump) md_jump(&c);
     else if (going) going->link = 0;
     if (c.fit) ui->nodes[root].pref_hint = CUI_MAX(1.0f, CUI_MIN(natural, 1e6f));
