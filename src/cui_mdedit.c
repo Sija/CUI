@@ -65,7 +65,7 @@ typedef struct {
 /* What is kept of the text between frames. */
 typedef struct {
     char *text; uint8_t *style; int len;
-    uint8_t *html;              /* per byte: its token kind in a tag or comment, 0 elsewhere */
+    uint8_t *html;              /* per byte: its token kind in a tag or comment, or CUI__MD_IN_TAG, 0 elsewhere */
     cui__mde_line *lines; int nlines;
     cui__mde_row *rows; int nrows, rows_cap;
     float width, size, probe;
@@ -394,7 +394,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             memset(st + at + row.cells[c].from, CUI__MD_MARK | CUI__MDE_SPACE, (size_t)(row.cells[c].to - row.cells[c].from));
             if (l->table == CUI__MDE_DASHES) { memset(st + from, CUI__MD_MARK, (size_t)(to - from)); continue; }
             cui__md_inline_styles(ui, L->text + from, to - from, st + from);
-            cui__md_html(L->text, L->style, from, to, L->html, 0);
+            cui__md_html(L->text, L->style, from, to, L->html);
         }
         return;
     }
@@ -405,7 +405,16 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             const cui__mde_line *m = &L->lines[q];
             memset(st + m->start, CUI__MD_MARK | CUI__MD_PREFIX, (size_t)m->m.content);
         }
-    cui__md_html(L->text, L->style, from, to, L->html, 0);
+    cui__md_html(L->text, L->style, from, to, L->html);
+    if (l->m.kind != CUI__MDL_TEXT) return;
+    /* how far the lines of a block of HTML are in beyond its first one is as wide as in the view */
+    for (int q = k, base = -1; q <= l->para_end; q++) {
+        const cui__mde_line *m = &L->lines[q];
+        int at = m->start + m->m.content;
+        if (base >= 0) {
+            for (int i = m->start + base; i < at; i++) if (cui__mde_space(L->text[i]) && !(st[i] & CUI__MD_PREFIX)) L->html[i] = CUI__MD_IN_TAG;
+        } else if (cui__md_html_begins(L->text + at, m->end - at, q > k)) base = m->m.content;
+    }
 }
 
 static bool cui__mde_same_line(const cui__mde_line *a, const cui__mde_line *b) {
@@ -2248,7 +2257,7 @@ static void cui__mde_text_row(cui_ctx *ui, const cui__mde_paint *p, const cui__m
             int e = k;
             while (e < j && L->style[e] == L->style[k] && L->html[e] == L->html[k]) e++;
             uint8_t s = L->style[k];
-            cui__mde_run(ui, p, l, k, e, x0, &x, base, L->html[k] ? p->tokens[L->html[k]] : (s & CUI__MD_MARK) ? p->mark : (s & CUI__MD_LINK) ? p->link : text);
+            cui__mde_run(ui, p, l, k, e, x0, &x, base, L->html[k] ? p->tokens[L->html[k] & ~CUI__MD_IN_TAG] : (s & CUI__MD_MARK) ? p->mark : (s & CUI__MD_LINK) ? p->link : text);
             k = e;
         }
         i = j;

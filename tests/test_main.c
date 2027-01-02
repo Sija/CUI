@@ -18112,6 +18112,15 @@ static void test_markdown_editor_html(void) {
     run(ui, build_mde, &c, 1);
     key(ui, build_mde, &c, CUI_KEY_TAB, 0);   /* focus */
     for (int i = 0; i < (int)(sizeof wide / sizeof wide[0]); i++) CHECK_NEAR(mde_caret_at(ui, &c, wide[i][0]).x, mde_caret_at(ui, &c, wide[i][1]).x, 0.1f);
+    /* so are the spaces in a tag and, in a block, those in front of it */
+    float ch = mde_caret_at(ui, &c, "<bb>|").x - mde_caret_at(ui, &c, "<b>|").x, x0 = mde_caret_at(ui, &c, "|<b>").x;
+    CHECK_NEAR(mde_caret_at(ui, &c, "<b  c>|").x - x0, 6 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "<div>\n  |<p>").x - x0, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "<div>\n  |x").x - x0, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n    |x").x - mde_caret_at(ui, &c, "- <div>\n  |x").x, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n  |x").x, mde_caret_at(ui, &c, "- y\n  |x").x, 0.1f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "> <b\n> |c>").x, mde_caret_at(ui, &c, "> y\n> |c").x, 0.1f);
+    CHECK(mde_caret_at(ui, &c, "y <b>\n  |x").x < x0 + 1.5f * ch);   /* a paragraph */
     CHECK(mde_caret_at(ui, &c, "<mmmm|").x > mde_caret_at(ui, &c, "<iiii|").x + 10);   /* no tag yet */
     /* as it is typed, beside a paragraph that stays as it is */
     mde_set(ui, &c, "<i>\n\n<b|\n\n<u>");
