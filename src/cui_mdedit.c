@@ -114,21 +114,24 @@ static float cui__mde_line_size(cui_ctx *ui, float body, const cui__mde_line *l)
     return s * body / t->text_body;
 }
 
-static cui_font cui__mde_font(const cui__mde_line *l, float line_size, uint8_t style, float *size) {
-    bool code = cui__mde_code(l);
-    *size = (style & CUI__MD_CODE) && !code ? line_size * (12.0f / 13.0f) : line_size;
-    if (code || (style & CUI__MD_CODE)) return CUI_FONT_MONO;
+/* HTML has the font of code, as in the markdown view. */
+static cui_font cui__mde_font(const cui__mde_line *l, float line_size, uint8_t style, bool html, float *size) {
+    bool code = cui__mde_code(l), mono = (style & CUI__MD_CODE) || html;
+    *size = mono && !code ? line_size * (12.0f / 13.0f) : line_size;
+    if (code || mono) return CUI_FONT_MONO;
     if (l->m.kind == CUI__MDL_HEADING) return line_size >= 26 ? CUI_FONT_DISPLAY : CUI_FONT_MEDIUM;
     return (style & CUI__MD_STRONG) || l->table == CUI__MDE_HEAD ? CUI_FONT_MEDIUM : CUI_FONT_BODY;
 }
 
-/* End of the piece of [i, b) that is drawn at once: one style, a tab, or the | of a table. */
-static int cui__mde_piece(const char *s, const uint8_t *style, int i, int b) {
+/* End of the piece of [i, b) that is drawn at once: one style and font, a tab, or the | of a table. */
+static int cui__mde_piece(const cui__mde_layout *L, int i, int b) {
+    const char *s = L->text;
+    const uint8_t *style = L->style, *html = L->html;
     bool space = (style[i] & CUI__MDE_SPACE) == CUI__MDE_SPACE;
     if (!space && (s[i] == '\t' || s[i] == '\r' || (style[i] & CUI__MDE_PIPE))) return i + 1;
     int j = i + 1;
     if (space) while (j < b && style[j] == style[i]) j++;
-    else while (j < b && style[j] == style[i] && s[j] != '\t' && s[j] != '\r') j++;
+    else while (j < b && style[j] == style[i] && !html[j] == !html[i] && s[j] != '\t' && s[j] != '\r') j++;
     return j;
 }
 
@@ -142,12 +145,14 @@ static float cui__mde_space_w(cui_ctx *ui, float size, int n, bool grid) {
 }
 
 /* Width of one piece that starts at x: tabs go to the next stop, four spaces apart. */
-static float cui__mde_piece_w(cui_ctx *ui, const cui__mde_line *l, float line_size, const char *s, const uint8_t *style, int i, int j, float x) {
+static float cui__mde_piece_w(cui_ctx *ui, const cui__mde_layout *L, const cui__mde_line *l, float line_size, int i, int j, float x) {
+    const char *s = L->text;
+    const uint8_t *style = L->style;
     if (s[i] == '\r') return 0;
     if ((style[i] & CUI__MDE_SPACE) == CUI__MDE_SPACE) return cui__mde_space_w(ui, line_size, j - i, l->grid);
     if (l->grid && (style[i] & CUI__MDE_PIPE)) return 0;   /* a line of the table is in its place */
     float size;
-    cui_font font = cui__mde_font(l, line_size, style[i], &size);
+    cui_font font = cui__mde_font(l, line_size, L->style[i], L->html[i], &size);
     if (s[i] == '\t') {
         float stop = CUI_MAX(1.0f, cui__text_width(ui, font, size, "    ", 4, font == CUI_FONT_MONO));
         return (floorf(x / stop + 0.01f) + 1) * stop - x;
@@ -155,10 +160,10 @@ static float cui__mde_piece_w(cui_ctx *ui, const cui__mde_line *l, float line_si
     return cui__text_width(ui, font, size, s + i, j - i, font == CUI_FONT_MONO);
 }
 
-static float cui__mde_advance(cui_ctx *ui, const cui__mde_line *l, float line_size, const char *s, const uint8_t *style, int a, int b, float x) {
+static float cui__mde_advance(cui_ctx *ui, const cui__mde_layout *L, const cui__mde_line *l, float line_size, int a, int b, float x) {
     while (a < b) {
-        int j = cui__mde_piece(s, style, a, b);
-        x += cui__mde_piece_w(ui, l, line_size, s, style, a, j, x);
+        int j = cui__mde_piece(L, a, b);
+        x += cui__mde_piece_w(ui, L, l, line_size, a, j, x);
         a = j;
     }
     return x;
@@ -187,29 +192,28 @@ static float cui__mde_rule_x(cui_ctx *ui, const cui__mde_layout *L, const cui__m
     int e = l->end;
     if (l->m.kind != CUI__MDL_RULE || l->m.quote || l->nrows > 1) return 0;
     while (e > l->start && cui__mde_space(L->text[e - 1])) e--;
-    return CUI_MAX(0.0f, (L->width - cui__mde_advance(ui, l, cui__mde_line_size(ui, L->size, l), L->text, L->style, l->start, e, 0)) * 0.5f);
+    return CUI_MAX(0.0f, (L->width - cui__mde_advance(ui, L, l, cui__mde_line_size(ui, L->size, l), l->start, e, 0)) * 0.5f);
 }
 
 /* Breaks [a, e) of a line into rows, the first one as wide as first and the others as rest: after spaces, and within
  * a word that is too long for a row, but not in front of text, where the line's own words begin. */
 static void cui__mde_break(cui_ctx *ui, cui__mde_layout *L, const cui__mde_line *l, int a, int text, int e, float first, float rest) {
     const char *s = L->text;
-    const uint8_t *style = L->style;
     float size = cui__mde_line_size(ui, L->size, l), x = 0, W = first;
     int row = a, i = a, down = 0;
     while (i < e) {
         int w0 = i;
         while (i < e && !cui__mde_space(s[i])) i++;
-        float wx = cui__mde_advance(ui, l, size, s, style, w0, i, x);
+        float wx = cui__mde_advance(ui, L, l, size, w0, i, x);
         if (wx > W && w0 > row && w0 > text) {
             cui__mde_add_row(ui, L, (cui__mde_row){ row - l->start, w0 - l->start, down++, 0, 0, 0 });
             row = w0; x = 0; W = rest;
-            wx = cui__mde_advance(ui, l, size, s, style, w0, i, 0);
+            wx = cui__mde_advance(ui, L, l, size, w0, i, 0);
         }
         if (wx > W) {
             for (int k = w0; k < i;) {
                 int nk = cui__utf8_next(s, i, k);
-                float cw = cui__mde_piece_w(ui, l, size, s, style, k, nk, x);
+                float cw = cui__mde_piece_w(ui, L, l, size, k, nk, x);
                 if (x + cw > W && k > row) {
                     cui__mde_add_row(ui, L, (cui__mde_row){ row - l->start, k - l->start, down++, 0, 0, 0 });
                     row = k; x = 0; W = rest;
@@ -220,7 +224,7 @@ static void cui__mde_break(cui_ctx *ui, cui__mde_layout *L, const cui__mde_line 
         } else x = wx;
         int sp = i;
         while (i < e && cui__mde_space(s[i])) i++;
-        x = cui__mde_advance(ui, l, size, s, style, sp, i, x);
+        x = cui__mde_advance(ui, L, l, size, sp, i, x);
     }
     cui__mde_add_row(ui, L, (cui__mde_row){ row - l->start, e - l->start, down, 0, 0, 0 });
 }
@@ -230,7 +234,7 @@ static void cui__mde_break(cui_ctx *ui, cui__mde_layout *L, const cui__mde_line 
 static void cui__mde_wrap(cui_ctx *ui, cui__mde_layout *L, cui__mde_line *l) {
     int text = l->start + l->m.content;
     if (l->m.kind == CUI__MDL_CODE) while (text < l->end && cui__mde_space(L->text[text])) text++;
-    float hang = CUI_MIN(cui__mde_advance(ui, l, cui__mde_line_size(ui, L->size, l), L->text, L->style, l->start, text, 0), L->width * 0.5f);
+    float hang = CUI_MIN(cui__mde_advance(ui, L, l, cui__mde_line_size(ui, L->size, l), l->start, text, 0), L->width * 0.5f);
     l->row0 = L->nrows;
     cui__mde_break(ui, L, l, l->start, text, l->end, L->width, L->width - hang);
     l->nrows = l->tall = L->nrows - l->row0;
@@ -463,7 +467,7 @@ static void cui__mde_grid_line(cui_ctx *ui, cui__mde_layout *L, cui__mde_line *l
     int n = cui__mde_cells(L, l, &row), at = l->start + l->m.content;
     float pad = cui__mde_cell_pad(L->size);
     l->row0 = L->nrows; l->tall = 1;
-    float begin = CUI_MAX(edge[0], cui__mde_advance(ui, l, L->size, L->text, L->style, l->start, at, 0));   /* behind the marks of a quote */
+    float begin = CUI_MAX(edge[0], cui__mde_advance(ui, L, l, L->size, l->start, at, 0));   /* behind the marks of a quote */
     if (at + row.cells[0].from > l->start) cui__mde_add_row(ui, L, (cui__mde_row){ 0, at + row.cells[0].from - l->start, 0, 0, begin, begin });
     for (int c = 0; c < n; c++) {
         int a = at + row.cells[c].a, b = at + row.cells[c].b, from = at + row.cells[c].from, r0 = L->nrows;
@@ -475,7 +479,7 @@ static void cui__mde_grid_line(cui_ctx *ui, cui__mde_layout *L, cui__mde_line *l
             cui__mde_row *r = &L->rows[k];
             int i = CUI_MAX(a, l->start + r->a), e = l->start + r->b;
             while (wraps && e > i && cui__mde_space(L->text[e - 1])) e--;
-            float w = wraps ? cui__mde_advance(ui, l, L->size, L->text, L->style, i, e, 0) : text[c];
+            float w = wraps ? cui__mde_advance(ui, L, l, L->size, i, e, 0) : text[c];
             r->x = edge[c] + pad + CUI_MAX(0.0f, room - w) * (align[c] == CUI_TEXT_RIGHT ? 1.0f : align[c] == CUI_TEXT_CENTER ? 0.5f : 0.0f) - (k == r0 ? in : 0);
             r->left = c ? edge[c] : begin; r->right = edge[c + 1];
         }
@@ -504,11 +508,11 @@ static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout
         cui__mde_line *l = &head[q];
         int cols = cui__mde_cells(L, l, &row), at = l->start + l->m.content;
         fits = cols > 0 && cols <= CUI__MD_MAX_COLS;
-        left = CUI_MAX(left, cui__mde_advance(ui, l, L->size, L->text, L->style, l->start, at, 0));
+        left = CUI_MAX(left, cui__mde_advance(ui, L, l, L->size, l->start, at, 0));
         lead |= row.lead;
         nc = CUI_MAX(nc, cols);
         for (int c = 0; c < cols && fits; c++) {
-            float w = text[q * CUI__MD_MAX_COLS + c] = cui__mde_advance(ui, l, L->size, L->text, L->style, at + row.cells[c].a, at + row.cells[c].b, 0);
+            float w = text[q * CUI__MD_MAX_COLS + c] = cui__mde_advance(ui, L, l, L->size, at + row.cells[c].a, at + row.cells[c].b, 0);
             need[c] = CUI_MAX(need[c], l->table == CUI__MDE_DASHES ? CUI_MIN(w, dashes) : w);
         }
     }
@@ -636,7 +640,7 @@ static int cui__mde_row_at(const cui__mde_layout *L, const cui__mde_line *l, flo
 static float cui__mde_x(cui_ctx *ui, const cui__mde_layout *L, const cui__mde_line *l, int row, int pos) {
     const cui__mde_row *r = &L->rows[l->row0 + row];
     int b = CUI_CLAMP(pos, l->start + r->a, l->start + r->b);
-    float x = r->x + cui__mde_advance(ui, l, cui__mde_line_size(ui, L->size, l), L->text, L->style, l->start + r->a, b, 0);
+    float x = r->x + cui__mde_advance(ui, L, l, cui__mde_line_size(ui, L->size, l), l->start + r->a, b, 0);
     return l->table == CUI__MDE_DASHES && r->right > r->left ? CUI_MIN(x, r->right - 2) : x;   /* more dashes than there is room for */
 }
 
@@ -661,12 +665,12 @@ static int cui__mde_hit_row(cui_ctx *ui, const cui__mde_layout *L, const cui__md
     x -= r->x;
     if (l->grid && b > i && cui__mde_pipe(L->style[b - 1])) b--;
     while (i < b) {
-        int j = cui__mde_piece(L->text, L->style, i, b);
-        float w = cui__mde_piece_w(ui, l, line_size, L->text, L->style, i, j, at);
+        int j = cui__mde_piece(L, i, b);
+        float w = cui__mde_piece_w(ui, L, l, line_size, i, j, at);
         if (x < at + w) {
             if (L->text[i] == '\t') { if (x >= at + w * 0.5f) i = j; break; }
             float size;
-            cui_font font = cui__mde_font(l, line_size, L->style[i], &size);
+            cui_font font = cui__mde_font(l, line_size, L->style[i], L->html[i], &size);
             i += cui__text_hit(ui, font, size, L->text + i, j - i, x - at);
             break;
         }
@@ -2184,14 +2188,15 @@ typedef struct {
 
 /* Draws [a, b) of one style and color from *x, on the baseline. */
 static void cui__mde_run(cui_ctx *ui, const cui__mde_paint *p, const cui__mde_line *l, int a, int b, float x0, float *x, float base, cui_color color) {
-    const char *s = p->L->text;
-    const uint8_t *style = p->L->style;
-    float line_size = cui__mde_line_size(ui, p->L->size, l);
+    const cui__mde_layout *L = p->L;
+    const char *s = L->text;
+    const uint8_t *style = L->style;
+    float line_size = cui__mde_line_size(ui, L->size, l);
     while (a < b) {
-        int j = cui__mde_piece(s, style, a, b);
-        float w = cui__mde_piece_w(ui, l, line_size, s, style, a, j, *x), size;
+        int j = cui__mde_piece(L, a, b);
+        float w = cui__mde_piece_w(ui, L, l, line_size, a, j, *x), size;
         if (s[a] != '\t' && s[a] != '\r' && !(l->grid && (style[a] & CUI__MDE_PIPE))) {
-            cui_font font = cui__mde_font(l, line_size, style[a], &size);
+            cui_font font = cui__mde_font(l, line_size, style[a], L->html[a], &size);
             int v0 = ui->dl.vtx_count;
             cui__draw_text_line(ui, font, size, x0 + *x, base - cui__font_ascent(ui, font, size), color, s + a, j - a, font == CUI_FONT_MONO);
             if ((style[a] & CUI__MD_EM) && !(style[a] & CUI__MD_MARK)) cui__shear_text(ui, v0, base);
@@ -2236,7 +2241,7 @@ static void cui__mde_text_row(cui_ctx *ui, const cui__mde_paint *p, const cui__m
         int j = i;
         if (st & CUI__MD_CODE) {
             while (j < b && (L->style[j] & CUI__MD_CODE)) j++;
-            float w = cui__mde_advance(ui, l, line_size, L->text, L->style, i, j, x) - x, h = line_size * 1.4f;
+            float w = cui__mde_advance(ui, L, l, line_size, i, j, x) - x, h = line_size * 1.4f;
             cui_draw_rect(ui, (cui_rect){ x0 + x - 1, base - line_size * 1.07f, w + 2, h }, CUI_CORNERS(4), p->code_bg);
         } else while (j < b && L->style[j] == st) j++;
         for (int k = i; k < j;) {
@@ -2340,7 +2345,7 @@ static void cui__mde_paint_text(cui_ctx *ui, cui_node *n, void *data) {
         const cui__mde_line *l = &L->lines[k];
         float y = y0 + (float)l->y + l->pad, size;
         if (y - l->pad > r.y + r.h) break;
-        cui_font font = cui__mde_font(l, cui__mde_line_size(ui, L->size, l), 0, &size);
+        cui_font font = cui__mde_font(l, cui__mde_line_size(ui, L->size, l), 0, false, &size);
         float fh = cui__font_line_height(ui, font, size), asc = cui__font_ascent(ui, font, size);
         cui__mde_line_ground(ui, p, k, (cui_rect){ x0, y, W, l->lh * (float)l->tall });
         int from = CUI_MAX(0, (int)floorf((r.y - y) / l->lh));   /* a paragraph may be many rows taller than the view */

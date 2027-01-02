@@ -18047,6 +18047,7 @@ static void test_markdown_html(void) {
 static void test_markdown_editor_html(void) {
     printf("markdown editor: HTML in the text\n");
     cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
     static mde_ctx c;
     memset(&c, 0, sizeof c);
     const cui_color colors[] = { cui_oklch(0.52f, 0.20f, 305, 1), cui_oklch(0.52f, 0.11f, 200, 1), cui_oklch(0.52f, 0.14f, 150, 1), cui_color_of(ui, CUI_COLOR_FOREGROUND) };
@@ -18106,6 +18107,12 @@ static void test_markdown_editor_html(void) {
     run(ui, build_mde, &c, 2);
     CHECK(text_in_color(ui, colors[0]) == 12 * 4 && text_in_color(ui, colors[1]) == 14 * 4 && text_in_color(ui, colors[2]) == 18 * 4);
     c.width = 0;
+    /* in the code font, where an i is as wide as an m; the caret stands by that, also in a table */
+    static const char *const wide[][2] = { { "<iiii>|", "<mmmm>|" }, { "a <b c=\"iiii\">|", "a <b c=\"mmmm\">|" }, { "<!-- iiii|-->", "<!-- mmmm|-->" }, { "# <iiii>|x", "# <mmmm>|x" }, { "^ <iiii>| ^\n^---^", "^ <mmmm>| ^\n^---^" } };
+    run(ui, build_mde, &c, 1);
+    key(ui, build_mde, &c, CUI_KEY_TAB, 0);   /* focus */
+    for (int i = 0; i < (int)(sizeof wide / sizeof wide[0]); i++) CHECK_NEAR(mde_caret_at(ui, &c, wide[i][0]).x, mde_caret_at(ui, &c, wide[i][1]).x, 0.1f);
+    CHECK(mde_caret_at(ui, &c, "<mmmm|").x > mde_caret_at(ui, &c, "<iiii|").x + 10);   /* no tag yet */
     /* as it is typed, beside a paragraph that stays as it is */
     mde_set(ui, &c, "<i>\n\n<b|\n\n<u>");
     CHECK(text_in_color(ui, colors[0]) == 2 * 4);
