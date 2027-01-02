@@ -17645,6 +17645,43 @@ static void test_markdown_editor_toolbar(void) {
 }
 
 /* Tags and comments are in the colors of code, and nothing that only looks like one is. */
+static void build_md_html(cui_ctx *ui, void *data) {
+    const char *const *t = data;
+    cui_column(ui, .pad = 20, .width = CUI_PX(600)) cui_markdown(ui, "md", t[0], .color = t[1] ? cui_color_of(ui, CUI_COLOR_FOREGROUND) : (cui_color){ 0 });
+}
+
+static void test_markdown_html(void) {
+    printf("markdown: colors of HTML tags\n");
+    cui_ctx *ui = new_ctx();
+    const cui_color colors[] = { cui_oklch(0.52f, 0.20f, 305, 1), cui_oklch(0.52f, 0.11f, 200, 1), cui_oklch(0.52f, 0.14f, 150, 1) };
+    static const struct { const char *text; int n[3]; } cases[] = {   /* letters in the color of names, attributes and values */
+        { "a <b>x</b>", { 2, 0, 0 } },
+        { "<a href=\"u\" b c='>'>x</a >", { 2, 6, 6 } },
+        { "**<b>x</b>** *<i>*", { 3, 0, 0 } },
+        { "# <b>x", { 1, 0, 0 } },
+        { "> - <b>x", { 1, 0, 0 } },
+        { "<a\nb=\"c\nd\">x", { 1, 1, 4 } },
+        { "<div\n  a=\"&amp;\">\n\nx\n\n</div>", { 6, 1, 3 } },         /* the entity as its character */
+        { "| x | y |\n| - | - |\n| a | <i>z</i> |", { 2, 0, 0 } },
+        { "x <br> y <!-- <b> --> z", { 0, 0, 0 } },
+        { "`<b>` \\<b> a < b > c <https://a.b> [x](<b>)", { 0, 0, 0 } },
+        { "```\n<b>\n```", { 0, 0, 0 } },
+        { "<a b=\"c>d", { 0, 0, 0 } },                     /* not closed */
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        for (int own = 0; own < 2; own++) {   /* text in a color of its own is all in that */
+            const char *data[] = { cases[i].text, own ? "" : NULL };
+            run(ui, build_md_html, data, 2);
+            for (int k = 0; k < 3; k++) {
+                int got = text_in_color(ui, colors[k]) / 4;
+                CHECK(got == (own ? 0 : cases[i].n[k]));
+                if (got != (own ? 0 : cases[i].n[k])) printf("    %s: color %d has %d\n", cases[i].text, k, got);
+            }
+        }
+    }
+    cui_destroy(ui);
+}
+
 static void test_markdown_editor_html(void) {
     printf("markdown editor: HTML in the text\n");
     cui_ctx *ui = new_ctx();
@@ -23087,6 +23124,7 @@ int main(void) {
     test_markdown_editor_layout();
     test_markdown_editor_links();
     test_markdown_editor_toolbar();
+    test_markdown_html();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();

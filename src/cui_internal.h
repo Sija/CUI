@@ -1098,6 +1098,11 @@ void cui__letter_on(cui_ctx *ui, int anchor, const char *letter, float size, flo
 enum { CUI__MD_STRONG = 1, CUI__MD_EM = 2, CUI__MD_STRIKE = 4, CUI__MD_CODE = 8, CUI__MD_LINK = 16, CUI__MD_MARK = 32 };
 /* One style per byte of the paragraph s[0..n). CUI__MD_MARK is syntax that the view leaves out: **, `, ](url). */
 void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out);
+#define CUI__MD_PREFIX 64            /* beside these: the > marks in front of a paragraph's further lines */
+/* The token kind of each byte of the HTML tags and comments in the styled text [from, to); others stay as they are. */
+void cui__md_html(const char *s, const uint8_t *style, int from, int to, uint8_t *out);
+/* The same for one line [a, b) that is HTML; state is the lexer's, 1 in a comment. */
+void cui__md_html_line(const char *s, int a, int b, int *state, uint8_t *out);
 /* Where the link or image around byte `at` of a paragraph goes, in frame memory; the inner one of an image in a link. NULL: none. */
 const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at);
 /* A [link](address) or <address> as it stands in a paragraph: all of it, and [a, b) its text, or its address when it has none. */

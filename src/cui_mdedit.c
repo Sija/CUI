@@ -16,7 +16,6 @@
 #define CUI__MDE_PAD_Y  10.0f
 #define CUI__MDE_BAR    12.0f     /* scrollbar zone along the right edge */
 #define CUI__MDE_ANY    255       /* more > marks than a line has */
-#define CUI__MDE_PREFIX 64        /* a style beside the CUI__MD_ ones: the > marks in front of a paragraph's further lines */
 
 typedef struct {
     cui_edit_state ed;          /* first: caret, anchor and undo history, as in every text field */
@@ -32,7 +31,7 @@ typedef struct {
 } cui__mde_state;
 
 #define CUI__MDE_PIPE   128       /* a | between the cells of a table */
-#define CUI__MDE_SPACE (CUI__MDE_PIPE | CUI__MDE_PREFIX)   /* the spaces between a | and the text of a cell */
+#define CUI__MDE_SPACE (CUI__MDE_PIPE | CUI__MD_PREFIX)   /* the spaces between a | and the text of a cell */
 
 /* What is drawn in one go: a wrapped line has one for each of its lines on the screen, a table one for each in each of its cells. */
 typedef struct {
@@ -364,96 +363,6 @@ static int cui__mde_span_at(const cui__mde_layout *L, int k, int pos) {
     return c;
 }
 
-static bool cui__mde_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-
-/* Byte i of a paragraph that ends at e, 0 at its end. Line ends are spaces, and so are the > marks of a quote's further lines. */
-static char cui__mde_html_ch(const cui__mde_layout *L, int i, int e) {
-    if (i >= e) return 0;
-    char c = L->text[i];
-    return (L->style[i] & CUI__MDE_PREFIX) || cui__mde_space(c) || c == '\n' || c == '\r' ? ' ' : c;
-}
-
-static int cui__mde_html_gap(const cui__mde_layout *L, int i, int e) {
-    while (cui__mde_html_ch(L, i, e) == ' ') i++;
-    return i;
-}
-
-/* The end of the value of an attribute that starts at i; -1: none. */
-static int cui__mde_html_value(const cui__mde_layout *L, int i, int e) {
-    char q = cui__mde_html_ch(L, i, e), c;
-    int j = i;
-    if (q == '"' || q == '\'') {
-        for (j++; (c = cui__mde_html_ch(L, j, e)) != q; j++) if (!c) return -1;
-        return j + 1;
-    }
-    while ((c = cui__mde_html_ch(L, j, e)) && !strchr(" \"'=<>`", c)) j++;
-    return j > i ? j : -1;
-}
-
-/* The end of the tag that starts at i, by the rules of CommonMark; -1: it is none, like a < b or <https://a.b>. */
-static int cui__mde_html_tag(const cui__mde_layout *L, int i, int e) {
-    char c;
-    bool closing = cui__mde_html_ch(L, i + 1, e) == '/';
-    int j = i + 1 + closing;
-    if (!cui__mde_letter(cui__mde_html_ch(L, j, e))) return -1;
-    while (cui__mde_letter(c = cui__mde_html_ch(L, j, e)) || (c >= '0' && c <= '9') || c == '-') j++;
-    for (;;) {
-        int name = cui__mde_html_gap(L, j, e);
-        c = cui__mde_html_ch(L, name, e);
-        if (c == '>') return name + 1;
-        if (closing) return -1;
-        if (c == '/') return cui__mde_html_ch(L, name + 1, e) == '>' ? name + 2 : -1;
-        if (name == j || !(cui__mde_letter(c) || c == '_' || c == ':')) return -1;
-        for (j = name; cui__mde_letter(c = cui__mde_html_ch(L, j, e)) || (c >= '0' && c <= '9') || (c && strchr("_:.-", c)); j++) {}
-        int eq = cui__mde_html_gap(L, j, e);
-        if (cui__mde_html_ch(L, eq, e) == '=' && (j = cui__mde_html_value(L, cui__mde_html_gap(L, eq + 1, e), e)) < 0) return -1;
-    }
-}
-
-/* The end of the comment, <?...?>, <![CDATA[...]]> or <!DOCTYPE ...> that starts at i; -1: it is none.
- * unclosed: the kinds that do not end any more, so a text full of them is not searched again for each. */
-static int cui__mde_html_block(const cui__mde_layout *L, int i, int e, unsigned *unclosed) {
-    static const struct { const char *open, *close; } kinds[] = { { "<!--", "-->" }, { "<?", "?>" }, { "<![CDATA[", "]]>" }, { "<!", ">" } };
-    for (int k = 0; k < CUI_COUNTOF(kinds); k++) {
-        int open = (int)strlen(kinds[k].open), close = (int)strlen(kinds[k].close);
-        if (e - i < open || memcmp(L->text + i, kinds[k].open, (size_t)open)) continue;
-        if (open == 2 && close == 1 && !cui__mde_letter(cui__mde_html_ch(L, i + 2, e))) continue;
-        if (*unclosed & (1u << k)) return -1;
-        for (int j = i + open; j + close <= e; j++)
-            if (!(L->style[j] & CUI__MDE_PREFIX) && !memcmp(L->text + j, kinds[k].close, (size_t)close)) return j + close;
-        *unclosed |= 1u << k;
-        return -1;
-    }
-    return -1;
-}
-
-/* What each byte of one line of HTML is; state is the lexer's, 1 in a comment. */
-static void cui__mde_html_line(cui__mde_layout *L, int a, int b, int *state) {
-    cui__tok toks[256];
-    int nt = cui__tokenize_lang("html", L->text + a, b - a, state, toks, CUI_COUNTOF(toks));
-    for (int t = 0; t < nt; t++) memset(L->html + a + toks[t].start, toks[t].kind, (size_t)toks[t].len);
-}
-
-/* Finds the tags and comments in the styled text [from, to), and what each byte of them is. */
-static void cui__mde_html(cui__mde_layout *L, int from, int to) {
-    const char *s = L->text;
-    unsigned unclosed = 0;
-    for (int i = from; i < to;) {
-        uint8_t st = L->style[i];
-        bool br = to - i > 3 && (s[i + 1] | 32) == 'b' && (s[i + 2] | 32) == 'r';   /* the one tag that is a mark to the view */
-        bool open = s[i] == '<' && !(st & (CUI__MD_CODE | CUI__MDE_PREFIX)) && (!(st & CUI__MD_MARK) || br) &&   /* a mark: [a](<b>) */
-                    !(i > from && s[i - 1] == '\\' && (L->style[i - 1] & CUI__MD_MARK));
-        int end = !open ? -1 : s[i + 1] == '!' || s[i + 1] == '?' ? cui__mde_html_block(L, i, to, &unclosed) : cui__mde_html_tag(L, i, to);
-        if (end < 0) { i++; continue; }
-        for (int state = 0; i < end;) {   /* line by line, as the lexer wants it */
-            int j = i;
-            while (j < end && !(L->style[j] & CUI__MDE_PREFIX) && s[j] != '\n' && s[j] != '\r') j++;
-            cui__mde_html_line(L, i, j, &state);
-            i = j < end ? j + 1 : j;
-        }
-    }
-}
-
 /* Styles the bytes of the paragraph that line k begins. */
 static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
     cui__mde_line *l = &L->lines[k];
@@ -463,7 +372,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
     if (l->m.kind == CUI__MDL_COMMENT) {
         int state = !l->m.starts;
         memset(st + a + l->m.content, 0, (size_t)(e - a - l->m.content));
-        cui__mde_html_line(L, a + l->m.content, e, &state);
+        cui__md_html_line(L->text, a + l->m.content, e, &state, L->html);
     }
     if (l->m.kind == CUI__MDL_CODE) memset(st + a + l->m.content, 0, (size_t)(e - a - l->m.content));
     if (l->m.kind == CUI__MDL_ALERT) memset(st + a + l->m.text + 2, CUI__MD_STRONG, strcspn(L->text + a + l->m.text + 2, "]"));
@@ -478,7 +387,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             memset(st + at + row.cells[c].from, CUI__MD_MARK | CUI__MDE_SPACE, (size_t)(row.cells[c].to - row.cells[c].from));
             if (l->table == CUI__MDE_DASHES) { memset(st + from, CUI__MD_MARK, (size_t)(to - from)); continue; }
             cui__md_inline_styles(ui, L->text + from, to - from, st + from);
-            cui__mde_html(L, from, to);
+            cui__md_html(L->text, L->style, from, to, L->html);
         }
         return;
     }
@@ -487,9 +396,9 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
     for (int q = k + 1; q <= l->para_end; q++)   /* the > marks of a quote's further lines are not its text */
         if (L->lines[q].m.quote) {
             const cui__mde_line *m = &L->lines[q];
-            memset(st + m->start, CUI__MD_MARK | CUI__MDE_PREFIX, (size_t)m->m.content);
+            memset(st + m->start, CUI__MD_MARK | CUI__MD_PREFIX, (size_t)m->m.content);
         }
-    cui__mde_html(L, from, to);
+    cui__md_html(L->text, L->style, from, to, L->html);
 }
 
 static bool cui__mde_same_line(const cui__mde_line *a, const cui__mde_line *b) {
@@ -1018,7 +927,7 @@ static void cui__mde_keep_cell(const cui__mde *E, int dir, int *a, int *b) {
 
 /* Whether byte i has the style. Between two lines of a paragraph that is up to the text in front. */
 static bool cui__mde_has(const cui__mde *E, int i, uint8_t flag) {
-    while (i > 0 && ((E->L->style[i] & CUI__MDE_SPACE) == CUI__MDE_PREFIX || E->buf[i] == '\n' || E->buf[i] == '\r')) i--;
+    while (i > 0 && ((E->L->style[i] & CUI__MDE_SPACE) == CUI__MD_PREFIX || E->buf[i] == '\n' || E->buf[i] == '\r')) i--;
     uint8_t s = E->L->style[i];
     return (s & flag) && !(flag == CUI__MD_CODE && (s & CUI__MD_MARK));
 }

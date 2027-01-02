@@ -57,7 +57,7 @@ static bool md_has(md_line L, char c) { return L.len > 0 && memchr(L.s, c, (size
 /* ------------------------------------------------------------------------ */
 
 enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16 };
-typedef struct { const char *p; int len; uint8_t style; int link; const char *src; int src_len; } md_run;   /* src: an entity as it is written, when p is its character */
+typedef struct { const char *p; int len; uint8_t style; int link; const char *src; int src_len; uint8_t html; } md_run;   /* src: an entity as it is written, when p is its character; html: the token kind in a tag, 0 elsewhere */
 typedef struct { const char *url; int len; const char *from, *to, *text_to; bool www, pending, autolink; } md_link;   /* from, to: all of its source; text_to: where the text of a [link]() ends */
 typedef struct { md_run *runs; int nruns; md_link *links; int nlinks; } md_inline;
 
@@ -180,7 +180,7 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
     }
     md_run *r = &runs[(*nr)++];
     r->p = p; r->len = len; r->style = (uint8_t)style; r->link = link;
-    r->src = NULL; r->src_len = 0;
+    r->src = NULL; r->src_len = 0; r->html = 0;
 }
 
 /* Parses inline markdown into styled runs. tail: the text is still arriving
@@ -440,6 +440,133 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
     return out;
 }
 
+/* The style of each byte of s, of which in was parsed. */
+static void md_styles(const md_inline *in, const char *s, int n, uint8_t *out) {
+    memset(out, CUI__MD_MARK, (size_t)n);
+    for (int k = 0; k < in->nruns; k++) {
+        const md_run *R = &in->runs[k];
+        if (R->style & MS_BREAK) continue;
+        memset(out + ((R->src ? R->src : R->p) - s), (R->style & 15) | (R->link >= 0 ? CUI__MD_LINK : 0), (size_t)(R->src ? R->src_len : R->len));
+    }
+}
+
+/* ---- HTML in the text ---- */
+
+typedef struct { const char *s; const uint8_t *style; uint8_t *out; } md_html;
+
+static bool md_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+/* Byte i of a paragraph that ends at e, 0 at its end. Line ends are spaces, and so are the > marks of a quote's further lines. */
+static char md_html_ch(const md_html *H, int i, int e) {
+    if (i >= e) return 0;
+    char c = H->s[i];
+    return (H->style[i] & CUI__MD_PREFIX) || md_sp(c) || c == '\n' || c == '\r' ? ' ' : c;
+}
+
+static int md_html_gap(const md_html *H, int i, int e) {
+    while (md_html_ch(H, i, e) == ' ') i++;
+    return i;
+}
+
+/* The end of the value of an attribute that starts at i; -1: none. */
+static int md_html_value(const md_html *H, int i, int e) {
+    char q = md_html_ch(H, i, e), c;
+    int j = i;
+    if (q == '"' || q == '\'') {
+        for (j++; (c = md_html_ch(H, j, e)) != q; j++) if (!c) return -1;
+        return j + 1;
+    }
+    while ((c = md_html_ch(H, j, e)) && !strchr(" \"'=<>`", c)) j++;
+    return j > i ? j : -1;
+}
+
+/* The end of the tag that starts at i, by the rules of CommonMark; -1: it is none, like a < b or <https://a.b>. */
+static int md_html_tag(const md_html *H, int i, int e) {
+    char c;
+    bool closing = md_html_ch(H, i + 1, e) == '/';
+    int j = i + 1 + closing;
+    if (!md_letter(md_html_ch(H, j, e))) return -1;
+    while (md_letter(c = md_html_ch(H, j, e)) || (c >= '0' && c <= '9') || c == '-') j++;
+    for (;;) {
+        int name = md_html_gap(H, j, e);
+        c = md_html_ch(H, name, e);
+        if (c == '>') return name + 1;
+        if (closing) return -1;
+        if (c == '/') return md_html_ch(H, name + 1, e) == '>' ? name + 2 : -1;
+        if (name == j || !(md_letter(c) || c == '_' || c == ':')) return -1;
+        for (j = name; md_letter(c = md_html_ch(H, j, e)) || (c >= '0' && c <= '9') || (c && strchr("_:.-", c)); j++) {}
+        int eq = md_html_gap(H, j, e);
+        if (md_html_ch(H, eq, e) == '=' && (j = md_html_value(H, md_html_gap(H, eq + 1, e), e)) < 0) return -1;
+    }
+}
+
+/* The end of the comment, <?...?>, <![CDATA[...]]> or <!DOCTYPE ...> that starts at i; -1: it is none.
+ * unclosed: the kinds that do not end any more, so a text full of them is not searched again for each. */
+static int md_html_block(const md_html *H, int i, int e, unsigned *unclosed) {
+    static const struct { const char *open, *close; } kinds[] = { { "<!--", "-->" }, { "<?", "?>" }, { "<![CDATA[", "]]>" }, { "<!", ">" } };
+    for (int k = 0; k < CUI_COUNTOF(kinds); k++) {
+        int open = (int)strlen(kinds[k].open), close = (int)strlen(kinds[k].close);
+        if (e - i < open || memcmp(H->s + i, kinds[k].open, (size_t)open)) continue;
+        if (open == 2 && close == 1 && !md_letter(md_html_ch(H, i + 2, e))) continue;
+        if (*unclosed & (1u << k)) return -1;
+        for (int j = i + open; j + close <= e; j++)
+            if (!(H->style[j] & CUI__MD_PREFIX) && !memcmp(H->s + j, kinds[k].close, (size_t)close)) return j + close;
+        *unclosed |= 1u << k;
+        return -1;
+    }
+    return -1;
+}
+
+void cui__md_html_line(const char *s, int a, int b, int *state, uint8_t *out) {
+    cui__tok toks[256];
+    int nt = cui__tokenize_lang("html", s + a, b - a, state, toks, CUI_COUNTOF(toks));
+    for (int t = 0; t < nt; t++) memset(out + a + toks[t].start, toks[t].kind, (size_t)toks[t].len);
+}
+
+void cui__md_html(const char *s, const uint8_t *style, int from, int to, uint8_t *out) {
+    md_html html = { s, style, out }, *H = &html;
+    unsigned unclosed = 0;
+    for (int i = from; i < to;) {
+        uint8_t st = style[i];
+        bool br = to - i > 3 && (s[i + 1] | 32) == 'b' && (s[i + 2] | 32) == 'r';   /* the one tag that is a mark to the view */
+        bool open = s[i] == '<' && i + 1 < to && !(st & (CUI__MD_CODE | CUI__MD_PREFIX)) && (!(st & CUI__MD_MARK) || br) &&   /* a mark: [a](<b>) */
+                    !(i > from && s[i - 1] == '\\' && (style[i - 1] & CUI__MD_MARK));
+        int end = !open ? -1 : s[i + 1] == '!' || s[i + 1] == '?' ? md_html_block(H, i, to, &unclosed) : md_html_tag(H, i, to);
+        if (end < 0) { i++; continue; }
+        for (int state = 0; i < end;) {   /* line by line, as the lexer wants it */
+            int j = i;
+            while (j < end && !(style[j] & CUI__MD_PREFIX) && s[j] != '\n' && s[j] != '\r') j++;
+            cui__md_html_line(s, i, j, &state, out);
+            i = j < end ? j + 1 : j;
+        }
+    }
+}
+
+/* Splits the runs of the text s where its HTML tags begin and end, and the parts of these, for their colors. */
+static void md_color_html(cui_ctx *ui, md_inline *in, const char *s, int n) {
+    if (n <= 0 || !memchr(s, '<', (size_t)n)) return;
+    uint8_t *style = cui__frame_alloc(ui, (size_t)n * 2), *html = style + n;
+    md_styles(in, s, n, style);
+    memset(html, 0, (size_t)n);
+    cui__md_html(s, style, 0, n, html);
+    int parts = in->nruns;
+    for (int i = 1; i < n; i++) parts += html[i] != html[i - 1];
+    if (parts == in->nruns && !html[0]) return;
+    md_run *runs = cui__frame_alloc(ui, sizeof *runs * (size_t)parts);
+    int nr = 0;
+    for (int k = 0; k < in->nruns; k++) {
+        md_run R = in->runs[k];
+        const uint8_t *h = html + ((R.src ? R.src : R.p) - s);
+        if (R.src || (R.style & (MS_BREAK | MS_CODE))) { if (R.src) R.html = h[0]; runs[nr++] = R; continue; }
+        for (int i = 0, j; i < R.len; i = j) {
+            for (j = i + 1; j < R.len && h[j] == h[i];) j++;
+            runs[nr] = R;
+            runs[nr].p = R.p + i; runs[nr].len = j - i; runs[nr++].html = h[i];
+        }
+    }
+    in->runs = runs; in->nruns = nr;
+}
+
 static char *md_plain(cui_ctx *ui, const md_inline *in) {
     int total = 0;
     for (int k = 0; k < in->nruns; k++) total += (in->runs[k].style & MS_BREAK) ? 1 : in->runs[k].len;
@@ -464,7 +591,7 @@ typedef struct {
     float pad;                   /* inline code: padding inside its tint */
 } md_font;
 
-typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_t style, lead; } md_seg;
+typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_t style, lead, html; } md_seg;
 typedef struct { md_seg *seg; int n, cap; int lines; float widest; } md_lay;
 
 static cui_font md_font_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono : (style & MS_STRONG) ? f->bold : f->reg; }
@@ -502,7 +629,7 @@ static void md_seg_add(cui_ctx *ui, md_lay *L, const md_inline *in, int run, con
     }
     md_seg *s = &L->seg[L->n++];
     s->p = p; s->len = len; s->x = x; s->w = w; s->line = L->lines; s->run = run; s->link = R->link;
-    s->style = R->style; s->lead = (R->style & MS_CODE) && p == R->p;
+    s->style = R->style; s->html = R->html; s->lead = (R->style & MS_CODE) && p == R->p;
 }
 
 static void md_finish_line(md_lay *L, int *first, float x, float W, int align) {
@@ -596,6 +723,7 @@ typedef struct {
     const md_seg *seg; int n;
     md_font f;
     cui_color fg, link_c, code_bg;
+    const cui_color *tokens;      /* of HTML tags, by token kind; NULL: these are as the text */
     const float *hover, *focus;   /* per link of the block */
     bool underline_rest;          /* links keep a full underline (text on a colored surface) */
 } md_paint;
@@ -612,7 +740,7 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         float x = n->rect.x + s->x;
         cui_font font = md_font_of(f, s->style);
         float size = md_size_of(f, s->style);
-        cui_color col = s->link >= 0 ? p->link_c : p->fg;
+        cui_color col = s->html && p->tokens ? p->tokens[s->html] : s->link >= 0 ? p->link_c : p->fg;
         float hv = s->link >= 0 ? p->hover[s->link] : 0;
         if (s->style & MS_CODE) {
             float ch = f->mono_size * 1.5f;
@@ -682,6 +810,7 @@ typedef struct {
     float body;                  /* unscaled body size */
     float u;                     /* spacing unit: body / 13 */
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
+    cui_color *tokens;           /* NULL with a custom color */
     int link_seq, code_seq, table_seq;
     cui_markdown_result *res;
 } md_ctx;
@@ -754,7 +883,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
     int leaf = cui__leaf(ui, 0, CUI_FILL, CUI_PX((float)L.lines * f->lh));
     md_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->seg = L.seg; p->n = L.n; p->f = *f;
-    p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg;
+    p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg; p->tokens = c->tokens;
     p->hover = hover; p->focus = focus;
     p->underline_rest = c->custom_color;
     ui->nodes[leaf].paint = md_paint_inline;
@@ -776,6 +905,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
 
 static float md_inline_block(md_ctx *c, const char *s, int n, const md_font *f, cui_color fg, bool tail, float W) {
     md_inline in = md_parse_inline(c->ui, s, n, tail, false);
+    if (c->tokens) md_color_html(c->ui, &in, s, n);
     return md_inline_emit(c, &in, f, fg, CUI_TEXT_LEFT, W);
 }
 
@@ -962,13 +1092,8 @@ static bool md_interrupts(md_line L) {
 
 void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out) {
     if (n <= 0) return;
-    memset(out, CUI__MD_MARK, (size_t)n);
     md_inline in = md_parse_inline(ui, s, n, false, true);
-    for (int k = 0; k < in.nruns; k++) {
-        const md_run *R = &in.runs[k];
-        if (R->style & MS_BREAK) continue;
-        memset(out + ((R->src ? R->src : R->p) - s), (R->style & 15) | (R->link >= 0 ? CUI__MD_LINK : 0), (size_t)(R->src ? R->src_len : R->len));
-    }
+    md_styles(&in, s, n, out);
     for (int i = 0; i < n;) {
         if (!(out[i] & CUI__MD_MARK)) { i++; continue; }
         int j = i;
@@ -1502,6 +1627,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         for (int k = 0; k < rowc[r]; k++) {
             md_inline *in = &cells[r * ncols + k];
             *in = md_parse_inline(ui, raw[k].s, raw[k].len, tail && k == rowc[r] - 1, false);
+            if (c->tokens && r > 0) md_color_html(ui, in, raw[k].s, raw[k].len);   /* the titles are plain text */
             float w = md_runs_width(ui, in, r == 0 ? &hf : &f);
             if (r == 0) { floor_w[k] = w + 16; colw[k] = w + 16; }
             else colw[k] = CUI_MAX(colw[k], w + 16);
@@ -1713,6 +1839,8 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
         c.rule_c = cui_alpha(c.fg, 0.22f);
         c.rail_c = cui_alpha(c.fg, 0.35f);
     } else {
+        c.tokens = cui__frame_alloc(ui, sizeof *c.tokens * CUI__TK_COUNT);
+        cui__syntax_colors(ui, c.tokens);
         c.fg = CUI_C(ui, FOREGROUND);
         c.fg2 = CUI_C(ui, TEXT_SECONDARY);
         c.link_c = cui_mix(CUI_C(ui, ACCENT_STRONG), CUI_C(ui, FOREGROUND), ui->accent == CUI_ACCENT_NEUTRAL ? 1.0f : 0.0f);
