@@ -1375,6 +1375,27 @@ static bool cui__mde_uncounted(const cui__mde *E, int k) {
     return false;
 }
 
+/* Writes what a new line after the first `text` bytes of line l begins with, to go on with its list, quote or
+ * indentation; returns its length. under: the line comes below, so in the code that begins in an item, not as an item. */
+static int cui__mde_lead(const cui__mde *E, const cui__mde_line *l, int text, bool under, char *t) {
+    const cui__md_source_line *m = &l->m;
+    const char *s = E->buf + l->start;
+    int n = 0, lead = m->list ? m->marker : m->quote_end;
+    if (text < (m->list ? m->content : m->quote_end)) return 0;
+    while (!m->list && lead < text && cui__mde_space(s[lead])) lead++;
+    memcpy(t, s, (size_t)lead); n += lead;
+    if (m->list && under && cui__mde_code(l)) {
+        memset(t + n, ' ', (size_t)(m->content_col - m->indent)); n += m->content_col - m->indent;
+    } else if (m->list) {
+        if (m->ordered) n += snprintf(t + n, 16, "%d", m->num);   /* counted on by the caller */
+        t[n++] = m->ch;
+        int gap = m->box - m->marker_end;
+        if (gap > 0) { memcpy(t + n, s + m->marker_end, (size_t)gap); n += gap; } else t[n++] = ' ';
+        if (m->task) { memcpy(t + n, "[ ] ", 4); n += 4; }
+    }
+    return n;
+}
+
 /* Enter: goes on with the list, the quote or the indentation of the line. On an item or a quote
  * without text it takes the mark away instead. */
 static void cui__mde_newline(cui__mde *E) {
@@ -1393,21 +1414,8 @@ static void cui__mde_newline(cui__mde *E) {
         return;
     }
     char *t = cui__frame_alloc(E->ui, (size_t)(l->end - l->start) + 32);
-    int n = 0, lead = m->list ? m->marker : m->quote_end;
-    t[n++] = '\n';
-    if (text >= m->content || (!m->list && text >= m->quote_end)) {
-        while (!m->list && lead < text && cui__mde_space(s[lead])) lead++;
-        memcpy(t + n, s, (size_t)lead); n += lead;
-        if (m->list && cui__mde_code(l)) {   /* the code that begins in the item, under its fence */
-            memset(t + n, ' ', (size_t)(m->content_col - m->indent)); n += m->content_col - m->indent;
-        } else if (m->list) {
-            if (m->ordered) n += snprintf(t + n, 16, "%d", m->num);   /* counted on below */
-            t[n++] = m->ch;
-            int gap = m->box - m->marker_end;
-            if (gap > 0) { memcpy(t + n, s + m->marker_end, (size_t)gap); n += gap; } else t[n++] = ' ';
-            if (m->task) { memcpy(t + n, "[ ] ", 4); n += 4; }
-        }
-    }
+    t[0] = '\n';
+    int n = 1 + cui__mde_lead(E, l, text, true, t + 1);
     cui__mde_before was = cui__mde_begin(E);
     bool done = cui__mde_replace(E, s0, s1, t, n, 3);
     if (done && count) cui__mde_renumber(E, k + 1, -1);
@@ -1422,6 +1430,27 @@ static void cui__mde_selected(const cui__mde *E, int *k0, int *k1) {
     *k0 = cui__mde_line_of(E->L, s0);
     *k1 = cui__mde_line_of(E->L, s1);
     if (*k1 > *k0 && s1 == E->L->lines[*k1].start) --*k1;
+}
+
+/* Ctrl+Enter: a new line below the one of the caret or the selection, or above it, which begins as Enter at the
+ * end of that line would begin one; the line itself stays whole. */
+static void cui__mde_open_line(cui__mde *E, bool above) {
+    cui_edit_state *e = &E->st->ed;
+    int k0, k1;
+    cui__mde_selected(E, &k0, &k1);
+    int k = above ? k0 : k1;
+    const cui__mde_line *l = &E->L->lines[k];
+    bool item = l->m.list && (above || !cui__mde_code(l)), count = item && l->m.ordered && !cui__mde_uncounted(E, k);
+    int at = above ? l->start : l->end;
+    char *t = cui__frame_alloc(E->ui, (size_t)(l->end - l->start) + 32);
+    int n = cui__mde_lead(E, l, l->end - l->start, !above, t + 1);
+    t[0] = t[n + 1] = '\n';
+    cui__mde_before was = cui__mde_begin(E);
+    bool done = cui__mde_replace(E, at, at, above ? t + 1 : t, n + 1, 3);
+    if (done && above) e->cursor = e->anchor = e->last_cursor = at + n;
+    if (done && count) cui__mde_renumber(E, k + 1, -1);   /* above, the new item took the number of this one */
+    cui__mde_end(E, was, done);
+    e->last_edit = 0;
 }
 
 /* What Tab does here: 1 indents list items, 2 code, 0 it moves the focus on. */
@@ -2131,8 +2160,9 @@ static void cui__mde_edit_keys(cui__mde *E) {
     if (cui__mde_shortcut(E, CUI_KEY_K, false)) cui__mde_link(E);
     if (cui__mde_shortcut(E, CUI_KEY_SLASH, E->shift && (E->mods & CUI_MOD_SUPER))) cui__mde_comment(E);   /* on many keyboards / is Shift+7, and macOS reports it as such */
     cui__mde_delete_keys(E);
-    for (int rep = ui->kpressed[CUI_KEY_ENTER]; rep > 0 && !E->prim; rep--) {
-        if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);
+    for (int rep = ui->kpressed[CUI_KEY_ENTER]; rep > 0 && !(E->prim && (E->mods & CUI_MOD_ALT)); rep--) {
+        if (E->prim) { cui__mde_open_line(E, E->shift); ui->kpressed[CUI_KEY_ENTER] = 0; }
+        else if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);
         else cui__mde_newline(E);
     }
     int use = cui__mde_tab_use(E);

@@ -18352,6 +18352,42 @@ static void test_markdown_editor_tables(void) {
     cui_destroy(ui);
 }
 
+static void test_markdown_editor_open_line(void) {
+    printf("markdown editor: a new line below or above\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+#define BELOW CUI_KEY_ENTER, CUI_MOD_PRIMARY
+#define ABOVE CUI_KEY_ENTER, CUI_MOD_PRIMARY | CUI_MOD_SHIFT
+    static const mde_case cases[] = {
+        { "a|b\nc", BELOW, "ab\n|\nc" }, { "a|b\nc", ABOVE, "|\nab\nc" }, { "a\nb|", BELOW, "a\nb\n|" }, { "a\nb|", ABOVE, "a\n|\nb" },
+        { "|", BELOW, "\n|" }, { "|", ABOVE, "|\n" }, { "a\n|\nb", BELOW, "a\n\n|\nb" }, { "a\n|\nb", ABOVE, "a\n|\n\nb" },
+        { "  a|b", BELOW, "  ab\n  |" }, { "  a|b", ABOVE, "  |\n  ab" }, { "|  ab", BELOW, "  ab\n  |" }, { "\ta|b", ABOVE, "\t|\n\tab" },
+        { "{a\nb}c\nd", BELOW, "a\nbc\n|\nd" }, { "a\n{b\n}c", ABOVE, "a\n|\nb\nc" }, { "{a\n}b", BELOW, "a\n|\nb" },
+        { "  - a|b\n  - c", BELOW, "  - ab\n  - |\n  - c" }, { "- a\n  - b|c", ABOVE, "- a\n  - |\n  - bc" }, { "- |", BELOW, "- \n- |" },
+        { "- [x] a|b", BELOW, "- [x] ab\n- [ ] |" }, { "> a|b", ABOVE, "> |\n> ab" }, { "- a\n  b|c", BELOW, "- a\n  bc\n  |" },
+        { "1. a|b\n2. c", BELOW, "1. ab\n2. |\n3. c" }, { "1. a|b\n2. c", ABOVE, "1. |\n2. ab\n3. c" }, { "1. a\n2. b|\n3. c", ABOVE, "1. a\n2. |\n3. b\n4. c" },
+        { "1. a|\n1. b", ABOVE, "1. |\n1. a\n1. b" }, { "8. a\n9. b|\n   - c", ABOVE, "8. a\n9. |\n10. b\n    - c" },
+        { "```c\n  a|b;\n```", BELOW, "```c\n  ab;\n  |\n```" }, { "```c\n  a|b;\n```", ABOVE, "```c\n  |\n  ab;\n```" },
+        { "- ```c|\n  a\n  ```", BELOW, "- ```c\n  |\n  a\n  ```" }, { "- ```c|\n  a\n  ```", ABOVE, "- |\n- ```c\n  a\n  ```" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        mde_set(ui, &c, cases[i].before);
+        char was[256];
+        snprintf(was, sizeof was, "%s", c.buf);
+        key(ui, build_mde, &c, cases[i].key, cases[i].mods);
+        bool same = mde_is(&c, cases[i].after);
+        CHECK(same);
+        if (!same) printf("    case %d [%s]: [%s]\n", i, cases[i].before, c.buf);
+        key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY);   /* one step to undo */
+        CHECK(!strcmp(c.buf, was));
+    }
+#undef BELOW
+#undef ABOVE
+    cui_destroy(ui);
+}
+
 static void test_markdown_editor_comments(void) {
     printf("markdown editor: comments\n");
     cui_ctx *ui = new_ctx();
@@ -23569,6 +23605,7 @@ int main(void) {
     test_markdown_keys();
     test_markdown_editor_html();
     test_markdown_editor_tables();
+    test_markdown_editor_open_line();
     test_markdown_editor_comments();
     test_markdown_editor_stress();
     test_code_editor_indented_text();

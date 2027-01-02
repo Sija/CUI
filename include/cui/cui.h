@@ -2100,7 +2100,8 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * or code, and plain again; Ctrl+Shift+X strikes it through, Ctrl+K makes it a
  * link, and in a link leaves its text; Ctrl+/ comments the selection or the
  * line out and in, in code by its language; Enter goes on with a list, a task list
- * or a quote, and ends it on an empty item; Tab and Shift+Tab indent and
+ * or a quote, and ends it on an empty item; Ctrl+Enter adds such a line below
+ * that of the caret and Ctrl+Shift+Enter one above; Tab and Shift+Tab indent and
  * outdent list items and code, and move the focus elsewhere, or after Esc.
  * Ctrl+Click (or Click when read_only) on a link or an image reports where it
  * goes in `clicked_link`, and one like #some-title goes to that heading.
