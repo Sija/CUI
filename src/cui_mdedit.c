@@ -524,23 +524,33 @@ static int cui__mde_hit(const cui__mde *E, float x, double y, bool *eol) {
 /* Editing                                                                  */
 /* ------------------------------------------------------------------------ */
 
-/* Replace [a, b) with t. An edit that does not fit in the buffer is refused whole and reported; the
- * caret lands after the new text. kind: as for cui__edit_undo_push, or 0 to go with the edit before. */
-static bool cui__mde_replace(cui__mde *E, int a, int b, const char *t, int n, int kind) {
-    int m = 0;
-    for (int i = 0; i < n; i++) if (t[i] != '\r') m++;
-    if ((size_t)(E->len - (b - a) + m) + 1 > E->cap) { E->full = true; E->refused |= kind != 0; return false; }
-    if (m == 0 && b == a) return false;
+/* Replace [a, b) with t, byte for byte. An edit that does not fit in the buffer is refused whole and reported;
+ * the caret lands after the new text. kind: as for cui__edit_undo_push, or 0 to go with the edit before. */
+static bool cui__mde_put(cui__mde *E, int a, int b, const char *t, int n, int kind) {
+    if ((size_t)(E->len - (b - a) + n) + 1 > E->cap) { E->full = true; E->refused |= kind != 0; return false; }
+    if (n == 0 && b == a) return false;
     cui_edit_state *e = &E->st->ed;
     if (kind && !E->joined) cui__edit_undo_push(E->ui, e, E->buf, kind);
-    cui__edit_delete(E->buf, &E->len, a, b);
-    int got = cui__edit_insert(E->buf, &E->len, E->cap, a, t, n);
-    e->cursor = e->anchor = e->last_cursor = a + got;
+    memmove(E->buf + a + n, E->buf + b, (size_t)(E->len - b) + 1);
+    memcpy(E->buf + a, t, (size_t)n);
+    E->len += n - (b - a);
+    e->cursor = e->anchor = e->last_cursor = a + n;
     E->changed = E->reveal = true;
     E->st->pref_x = -1;
     E->st->eol = false;
     cui__mde_update(E);
     return true;
+}
+/* The same with text that was typed or pasted, which comes in without its \r. */
+static bool cui__mde_replace(cui__mde *E, int a, int b, const char *t, int n, int kind) {
+    if (n > 0 && memchr(t, '\r', (size_t)n)) {
+        char *clean = cui__frame_alloc(E->ui, (size_t)n);
+        int m = 0;
+        for (int i = 0; i < n; i++) if (t[i] != '\r') clean[m++] = t[i];
+        t = clean;
+        n = m;
+    }
+    return cui__mde_put(E, a, b, t, n, kind);
 }
 
 /* For an edit in two steps, where the second may not fit: what was there before the first. */
@@ -630,13 +640,7 @@ static void cui__mde_out_copy(cui__mde_out *w, const char *s, int a, int b) {
 static bool cui__mde_out_done(cui__mde *E, cui__mde_out *w, int a, int b, int kind) {
     cui_edit_state *e = &E->st->ed;
     if (w->n == b - a && !memcmp(w->t, E->buf + a, (size_t)w->n)) return false;
-    int n = 0;
-    for (int i = 0; i < w->n; i++) {   /* an edit has no \r, so the ends are counted without them */
-        if (w->t[i] != '\r') { w->t[n++] = w->t[i]; continue; }
-        for (int k = 0; k < 2; k++) if (w->map[k] > n) w->map[k]--;
-    }
-    w->n = n;
-    if (!cui__mde_replace(E, a, b, w->t, w->n, kind)) return false;
+    if (!cui__mde_put(E, a, b, w->t, w->n, kind)) return false;
     int at[2];
     for (int k = 0; k < 2; k++) at[k] = w->map[k] >= 0 ? a + w->map[k] : w->src[k] <= a ? w->src[k] : w->src[k] - (b - a) + w->n;
     e->cursor = e->last_cursor = at[0];
@@ -966,7 +970,7 @@ static void cui__mde_link(cui__mde *E) {
     } else {
         t = cui__frame_printf(E->ui, "%s[%s]()", front, s0 < s1 ? cui__mde_link_text(E, s0, s1) : "");
     }
-    if (!cui__mde_replace(E, from, s1, t, (int)strlen(t), 3)) return;
+    if (!cui__mde_put(E, from, s1, t, (int)strlen(t), 3)) return;
     e->cursor = e->anchor = e->last_cursor = url ? from + (int)strlen(front) + 1 : e->cursor - 1;
     e->last_edit = 0;
 }

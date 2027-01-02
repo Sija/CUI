@@ -17106,9 +17106,11 @@ static void test_markdown_editor_keys(void) {
         { "a **[{b}](u)** c", CUI_KEY_K, P, "a **{b}** c" },
         { "a [**`{b}`**](u) c", CUI_KEY_K, P, "a **`{b}`** c" },
         { "> [a\n> b|](u) c", CUI_KEY_K, P, "> a\n> b| c" },
-        { "[a\r\nb|](u) c", CUI_KEY_K, P, "a\nb| c" },   /* \r\n becomes \n, and the caret stays */
-        { "{a\r\nb}\r\nc", CUI_KEY_K, P, "[a\nb](|)\r\nc" },
-        { "{a\r\nb} c", CUI_KEY_B, P, "**{a\nb}** c" },
+        { "[a\r\nb|](u) c", CUI_KEY_K, P, "a\r\nb| c" },   /* \r\n stays, and so does the caret */
+        { "{a\r\nb}\r\nc", CUI_KEY_K, P, "[a\r\nb](|)\r\nc" },
+        { "{a\r\nb} c", CUI_KEY_B, P, "**{a\r\nb}** c" },
+        { "{one\r\n\r\n```\r\nx\r\n```\r\n\r\ntwo}", CUI_KEY_B, P, "**{one**\r\n\r\n```\r\nx\r\n```\r\n\r\n**two}**" },
+        { "1. a\r\n{2. b\r\n3. c}\r\n4. d", CUI_KEY_TAB, 0, "1. a\r\n{   1. b\r\n   2. c}\r\n2. d" },
         { "[{1. a}](u)", CUI_KEY_K, P, "{1\\. a}" },   /* and stays text at the start of a line */
         { "[# a|](u) b", CUI_KEY_K, P, "\\# a| b" },
         { "- [- a|](u)", CUI_KEY_K, P, "- \\- a|" },
