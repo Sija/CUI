@@ -17492,6 +17492,9 @@ static void test_markdown_editor_links(void) {
         { "[![a c|at](cat.png)](https://a.b)", "cat.png" },
         { "[![a cat](cat.png)](https:|//a.b)", "https://a.b" },
         { "go to https://a|.b/c.", "https://a.b/c" },
+        { "<a href=\"https://a|.b/c\">x</a>", "https://a.b/c" },
+        { "<a href='https://a|.b/c'/>", "https://a.b/c" },
+        { "<div>\n  <img src=\"www.a|.b/c?d='e'&f\"/>\n</div>", "http://www.a.b/c?d='e'&f" },
         { "go to www.a|.b", "http://www.a.b" },
         { "<mailto|:a@b.c>", "mailto:a@b.c" },
         { "# one [t|wo](u)", "u" },
@@ -17754,6 +17757,19 @@ static void test_markdown_details(void) {
         most = got;
     }
     cui_destroy(ui);
+}
+/* A URL in a tag ends at its quote or bracket. */
+static void test_markdown_tag_links(void) {
+    static const char *const cases[] = { "<a href=\"https://a.b/c\">x</a>", "<a href='https://a.b/c'/>", "<p\na=\"https://a.b/c\">\nx\n</p>", "\"https://a.b/c\"" };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i] };
+        run(ui, build_md_details, &t, 3);
+        key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+        key(ui, build_md_details, &t, CUI_KEY_ENTER, 0);
+        CHECK(t.res.link && !strcmp(t.res.link, "https://a.b/c"));
+        cui_destroy(ui);
+    }
 }
 /* An editor and a view of the same text that share their place, side by side or one of them at a time. */
 typedef struct { char *text; size_t cap; float at; bool edit, view; } md_scroll_test;
@@ -23454,6 +23470,7 @@ int main(void) {
     test_markdown_anchors();
     test_markdown_details();
     test_markdown_scroll();
+    test_markdown_tag_links();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();

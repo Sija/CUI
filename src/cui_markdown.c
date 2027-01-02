@@ -162,7 +162,9 @@ static int md_bare_url(const char *s, int n, int i, bool *www) {
     else if (n - i > 4 && !strncmp(s + i, "www.", 4)) { pre = 4; *www = true; }
     if (!pre) return i;
     int e = i + pre;
-    while (e < n && !md_ws((unsigned char)s[e]) && s[e] != '<') e++;
+    /* quotes and brackets are in no URL, but behind it in HTML: <a href="https://a.b">; a ' can be, unless it also stands in front */
+    char quote = i > 0 && s[i - 1] == '\'' ? '\'' : '"';
+    while (e < n && !md_ws((unsigned char)s[e]) && !strchr("<>\"", s[e]) && s[e] != quote) e++;
     while (e > i + pre && strchr("?!.,:*_~'\";", s[e - 1])) e--;
     if (e > i + pre && s[e - 1] == ')') {
         int open = 0, close = 0;
