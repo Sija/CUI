@@ -1123,11 +1123,12 @@ static bool md_html_begins(md_line L, bool para) {
 bool cui__md_html_begins(const char *s, int n, bool para) { return md_html_begins((md_line){ s, n, 0 }, para); }
 
 /* Joins paragraph lines: soft breaks become spaces, hard breaks and those of a block of HTML '\n', with the spaces that
- * its lines have in front beyond the first one. */
-static const char *md_join(md_ctx *c, const md_line *L, int n, int *out_len) {
+ * its lines have in front beyond the first one. *block: where that begins, the length without one. */
+static const char *md_join(md_ctx *c, const md_line *L, int n, int *out_len, int *block) {
     if (n == 1) {
         md_line T = md_trim(L[0]);
         *out_len = T.len;
+        *block = md_html_begins(L[0], false) ? 0 : T.len;
         return T.s;
     }
     int total = n, html = 0;   /* html: the line that begins it */
@@ -1137,6 +1138,7 @@ static const char *md_join(md_ctx *c, const md_line *L, int n, int *out_len) {
     int o = 0;
     for (int k = 0; k < n; k++) {
         int b, in = md_indent(L[k], &b);
+        if (k == html) *block = o;
         if (k > html) for (in -= md_indent(L[html], NULL); in > 0; in--) buf[o++] = ' ';
         md_line T = md_skip(L[k], b);
         int e = T.len, sp = 0;
@@ -1152,20 +1154,14 @@ static const char *md_join(md_ctx *c, const md_line *L, int n, int *out_len) {
     }
     buf[o] = 0;
     *out_len = o;
+    if (html == n) *block = o;
     return buf;
 }
 
 static float md_paragraph(md_ctx *c, const md_box *b, const md_line *L, int n) {
-    int len;
-    const char *s = md_join(c, L, n, &len);
+    int len, block;
+    const char *s = md_join(c, L, n, &len, &block);
     md_font f = md_body(c);
-    int block = 0;   /* where a block of HTML begins */
-    while (block < len) {
-        const char *nl = memchr(s + block, '\n', (size_t)(len - block));
-        int next = nl ? (int)(nl - s) + 1 : len;
-        if (md_html_begins((md_line){ s + block, next - block - (nl != NULL), 0 }, block > 0)) break;
-        block = next;
-    }
     md_inline in = md_parse_inline(c->ui, s, len, md_tail(c, L[n - 1]), false);
     md_split_html(c->ui, &in, s, len, block);
     return md_inline_emit(c, &in, &f, b->fg, CUI_TEXT_LEFT, b->w);
@@ -2178,8 +2174,8 @@ static int md_details(md_ctx *c, const md_box *b, const md_line *L, int n, int i
     cui__open(ui, mark);
     cui__chevron_node(ui, (cui__clampf(st->f.t.x, 0, 1) - 1) * CUI_PI * 0.5f, 14 * c->u, cui_mix(c->marker_c, c->fg, st->f.hover));
     cui__close(ui);
-    int len = names || held ? 0 : 7;
-    const char *s = names ? md_join(c, name, names, &len) : "Details";
+    int len = names || held ? 0 : 7, block;
+    const char *s = names ? md_join(c, name, names, &len, &block) : "Details";
     float w = md_inline_block(c, s, len, &f, b->fg, names && md_tail(c, name[names - 1]), b->w - indent);
     cui__close(ui);
     cui__focus_ring(ui, head, r.focus_visible ? 1.0f : 0.0f);
@@ -2303,8 +2299,8 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
                 prev = BK_PARA;
                 i = j + 1;
             } else if (setext) {
-                int len;
-                const char *s = md_join(c, L + i, j - i, &len);
+                int len, block;
+                const char *s = md_join(c, L + i, j - i, &len, &block);
                 md_space(c, md_gap_before(c, b, prev, BK_HEADING, setext));
                 w = md_heading(c, b, setext, s, len, false);
                 prev = BK_HEADING;

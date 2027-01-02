@@ -405,10 +405,12 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             const cui__mde_line *m = &L->lines[q];
             memset(st + m->start, CUI__MD_MARK | CUI__MD_PREFIX, (size_t)m->m.content);
         }
-    int html = k;   /* the line that begins a block of HTML */
-    while (html <= l->para_end && !(l->m.kind == CUI__MDL_TEXT && cui__md_html_begins(L->text + L->lines[html].start + L->lines[html].m.content,
-                                                                                       L->lines[html].end - L->lines[html].start - L->lines[html].m.content, html > k))) html++;
-    cui__md_html(L->text, L->style, from, to, html <= l->para_end ? L->lines[html].start + L->lines[html].m.content : to, L->html);
+    int html = l->para_end + 1, block = to;   /* the line that begins a block of HTML, and where it does */
+    for (int q = k; q < html && l->m.kind == CUI__MDL_TEXT; q++) {
+        int at = L->lines[q].start + L->lines[q].m.content;
+        if (cui__md_html_begins(L->text + at, L->lines[q].end - at, q > k)) { html = q; block = at; }
+    }
+    cui__md_html(L->text, L->style, from, to, block, L->html);
     /* the space in front of a line is that of text, but of HTML when it is in beyond the first line of the block */
     for (int q = k + 1; q <= l->para_end; q++) {
         const cui__mde_line *m = &L->lines[q];

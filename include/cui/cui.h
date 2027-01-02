@@ -1970,6 +1970,8 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * closed, markers that may still grow are held back, and an unfinished
  * table row or heading underline waits for its line, so appending text never
  * flickers between styles. An unclosed code fence always runs to the end.
+ * Only the text in an HTML tag has its font once the tag is closed, as many a
+ * <T> in a text never is.
  *
  * Links use the accent color with an underline that firms up on hover, show
  * their URL as a tooltip, take Tab focus and activate with Enter. One like
