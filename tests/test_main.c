@@ -17520,10 +17520,11 @@ static void test_markdown_editor_stress(void) {
     key(ui, build_mde, &c, CUI_KEY_END, CUI_MOD_CTRL);
     CHECK(c.r.cursor == n);
     clock_t t0 = clock();
-    for (int i = 0; i < 20; i++) { cui_input_text(ui, "x"); run(ui, build_mde, &c, 1); }
+    for (int i = 0; i < 20; i++) type(ui, build_mde, &c, "x");
     double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
     int vtx = cui_get_draw_data(ui)->vertex_count;
-    CHECK((int)strlen(big) == n + 20 && vtx < 40000);   /* only the lines in view are drawn */
+    CHECK((int)strlen(big) == n + 20);
+    CHECK(vtx < 40000);   /* only the lines in view are drawn */
     CHECK(secs < 10.0);
     t0 = clock();
     run(ui, build_mde, &c, 20);
