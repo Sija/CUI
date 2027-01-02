@@ -16961,14 +16961,14 @@ static void build_mde(cui_ctx *ui, void *u) {
         cui_input(ui, "after", c->other, sizeof c->other, .width = CUI_PX(200));
     }
 }
-/* The text with the selection in it: [ and ] around it, or | for the caret alone. */
+/* The text with the selection in it: { and } around it, or | for the caret alone. ^ is a | of the text. */
 static void mde_set(cui_ctx *ui, mde_ctx *c, const char *s) {
     int n = 0, a = -1, b = -1;
     for (; *s; s++) {
         if (*s == '|') a = b = n;
         else if (*s == '{') a = n;
         else if (*s == '}') b = n;
-        else c->buf[n++] = *s;
+        else c->buf[n++] = *s == '^' ? '|' : *s;
     }
     c->buf[n] = 0;
     cui_focus_id(ui, cui_make_id(ui, "md"));
@@ -16984,7 +16984,7 @@ static bool mde_is(const mde_ctx *c, const char *want) {
     for (int i = 0; i <= (int)strlen(c->buf); i++) {
         if (i == a) got[n++] = a == b ? '|' : '{';
         if (i == b && a != b) got[n++] = '}';
-        if (c->buf[i]) got[n++] = c->buf[i];
+        if (c->buf[i]) got[n++] = c->buf[i] == '|' ? '^' : c->buf[i];
     }
     got[n] = 0;
     if (!strcmp(got, want)) return true;
@@ -17697,6 +17697,96 @@ static void test_markdown_editor_html(void) {
     type(ui, build_mde, &c, ">");
     run(ui, build_mde, &c, 1);
     CHECK(mde_is(&c, "<i>\n\n<b>|\n\n<u>") && text_in_color(ui, colors[0]) == 3 * 4);
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_tables(void) {
+    printf("markdown editor: tables\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    /* two places that are at the same x only when the columns are in line */
+    static const struct { const char *a, *b; bool same; } cases[] = {
+        { "^ a ^ |b ^\n^---^---^\n^ longer ^ c ^", "^ a ^ b ^\n^---^---^\n^ longer ^ |c ^", true },
+        { "a ^ |b\n-^-\nlonger ^ c", "a ^ b\n-^-\nlonger ^ |c", true },                                       /* no marks at the edges */
+        { "a ^ |b\n-^-\n^ longer ^ c", "a ^ b\n-^-\n^ longer ^ |c", true },
+        { "^|a^b^\n^-^-^\n^longer^longer^", "^a^b^\n^-^-^\n^|longer^longer^", true },
+        { "^a^b|^\n^-^-:^\n^longer^longer^", "^a^b^\n^-^-:^\n^longer^longer|^", true },                       /* to the right */
+        { "^a^b|^\n^-^-^\n^longer^longer^", "^a^b^\n^-^-^\n^longer^longer|^", false },
+        { "^a^nn|nn^\n^-^:-:^\n^a^nnnnnnnn^", "^a^nnnn^\n^-^:-:^\n^a^nnnn|nnnn^", true },                     /* in the middle */
+        { "> ^ a ^ |b ^\n> ^---^---^\n> ^ longer ^ c ^", "> ^ a ^ b ^\n> ^---^---^\n> ^ longer ^ |c ^", true },
+        { "- x\n\n  ^ a ^ |b ^\n  ^---^---^\n  ^ longer ^ c ^", "- x\n\n  ^ a ^ b ^\n  ^---^---^\n  ^ longer ^ |c ^", true },
+        { "^ a ^ |b ^\n^---^---^\n- longer ^ c", "^ a ^ b ^\n^---^---^\n- longer ^ |c", true },               /* no item of a list */
+        { "^ a ^ |b ^\n^---^---^\n^ lo\\^ng ^ c ^", "^ a ^ b ^\n^---^---^\n^ lo\\^ng ^ |c ^", true },         /* an escaped one is text */
+        { "x\na ^ |b\n-^-\nlonger ^ c", "x\na ^ b\n-^-\nlonger ^ |c", true },                                 /* right after a text */
+        { "^ a ^ |b ^\r\n^---^---^\r\n^ longer ^ c ^\r\n", "^ a ^ b ^\r\n^---^---^\r\n^ longer ^ |c ^\r\n", true },
+        { "^ a ^ |b ^\n^---^\n^ longer ^ c ^", "^ a ^ b ^\n^---^\n^ longer ^ |c ^", false },                  /* not as many columns */
+        { "^ a ^ |b ^\n\n^---^---^\n^ longer ^ c ^", "^ a ^ b ^\n\n^---^---^\n^ longer ^ |c ^", false },
+        { "```\n^ a ^ |b ^\n^---^---^\n^ longer ^ c ^\n```", "```\n^ a ^ b ^\n^---^---^\n^ longer ^ |c ^\n```", false },
+        { "> ^ a ^ |b ^\n^---^---^\n^ longer ^ c ^", "> ^ a ^ b ^\n^---^---^\n^ longer ^ |c ^", false },
+        { "^ a ^ b ^\n^---^---^\n^ longer ^ |c ^\n\n^ d ^ e ^", "^ a ^ b ^\n^---^---^\n^ longer ^ c ^\n\n^ d ^ |e ^", false },   /* it has ended */
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        float a = mde_caret_at(ui, &c, cases[i].a).x, b = mde_caret_at(ui, &c, cases[i].b).x;
+        CHECK((fabsf(a - b) < 0.6f) == cases[i].same);
+        if ((fabsf(a - b) < 0.6f) != cases[i].same) printf("    %s: %g %g\n", cases[i].a, a, b);
+    }
+    /* the table is as wide as the editor, whatever is in it */
+    float end = mde_caret_at(ui, &c, "^ a ^ b ^|\n^-^-^").x;
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a longer text ^ b ^ c ^|\n^-^-^-^").x, end, 0.6f);
+    c.width = 500;
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a ^ b ^|\n^-^-^").x, end - 100, 0.6f);
+    c.width = 0;
+    /* a row stays on one line while the table fits, and wraps in a narrow editor */
+    const char *wide = "^ some words ^ and more words ^\n^---^---^\n^ a ^ b ^|";
+    cui_rect fits = mde_caret_at(ui, &c, wide);
+    c.width = 150;
+    cui_rect narrow = mde_caret_at(ui, &c, wide);
+    CHECK(narrow.x < fits.x && narrow.h < fits.h + 0.01f);
+    c.width = 0;
+    /* more columns than the markdown view has */
+    for (int cols = 32; cols <= 33; cols++) {
+        int n = 0;
+        for (int r = 0; r < 3; r++) {
+            for (int k = 0; k < cols; k++) n += snprintf(c.buf + n, sizeof c.buf - (size_t)n, "|%s", r == 1 ? "-" : "a");
+            n += snprintf(c.buf + n, sizeof c.buf - (size_t)n, "|\n");
+        }
+        run(ui, build_mde, &c, 2);
+        CHECK(c.r.length == n && !c.any_refused);
+    }
+    /* each cell is styled, and linked, by itself */
+    static const mde_case edits[] = {
+        { "^ a ^ |b c ^\n^-^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ a ^ **|b** c ^\n^-^-^" },
+        { "^ {a ^ b} ^\n^-^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ **{a** ^ **b}** ^\n^-^-^" },
+        { "^ **{a** ^ **b}** ^\n^-^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ {a ^ b} ^\n^-^-^" },
+        { "{^ a ^ b ^\n^-^-^\n^ c ^  ^}", CUI_KEY_I, CUI_MOD_PRIMARY, "{^ *a* ^ *b* ^\n^-^-^\n^ *c* ^  ^}" },
+        { "^ a* ^ {b} ^\n^-^-^\n^ *c ^ d ^", CUI_KEY_E, CUI_MOD_PRIMARY, "^ a* ^ `{b}` ^\n^-^-^\n^ *c ^ d ^" },
+        { "^ a ^ {b} ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ [b](|) ^\n^-^-^" },
+        { "^ a ^ [b](u|) ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ b| ^\n^-^-^" },
+        { "^ {a ^ b} ^\n^-^-^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ {a ^ b} ^\n^-^-^" },                           /* not over two */
+        { "^ a ^ b ^\n^{-}^-^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ a ^ b ^\n^{-}^-^" },                           /* nor the dashes */
+    };
+    mde_cases(ui, &c, edits, (int)(sizeof edits / sizeof edits[0]));
+    CHECK(strcmp(mde_click(ui, &c, "^ a ^ [b|](u) ^\n^-^-^", CUI_MOD_PRIMARY), "u") == 0);
+    CHECK(!*mde_click(ui, &c, "^ [a ^ b|](u) ^\n^-^-^", CUI_MOD_PRIMARY));
+    /* the | marks are no text on screen, only lines; a * does not reach into the next cell */
+    const cui_color name = cui_oklch(0.52f, 0.20f, 305, 1), plain = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+    snprintf(c.buf, sizeof c.buf, "| a <b | c> |\n|-|-|\n| *d | <i>e* |\n");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, name) == 1 * 4);
+    CHECK(text_in_color(ui, plain) == 9 * 4);
+    /* typed: a column grows with its text, and the table comes and goes with the row of dashes */
+    float x0 = mde_caret_at(ui, &c, "^ a ^ |b ^\n^-^-^\n^ c ^ d ^").x;
+    mde_set(ui, &c, "^ a ^ b ^\n^-^-^\n^ c| ^ d ^");
+    type(ui, build_mde, &c, "cccc");
+    for (int i = 0; i < 3; i++) key(ui, build_mde, &c, CUI_KEY_RIGHT, 0);
+    run(ui, build_mde, &c, 1);
+    CHECK(mde_is(&c, "^ a ^ b ^\n^-^-^\n^ ccccc ^ |d ^") && g_mde_caret.x > x0 + 5);
+    key(ui, build_mde, &c, CUI_KEY_UP, 0);
+    key(ui, build_mde, &c, CUI_KEY_UP, 0);
+    CHECK(mde_is(&c, "^ a ^ |b ^\n^-^-^\n^ ccccc ^ d ^"));
     cui_destroy(ui);
 }
 
@@ -22822,6 +22912,7 @@ int main(void) {
     test_markdown_editor_links();
     test_markdown_editor_toolbar();
     test_markdown_editor_html();
+    test_markdown_editor_tables();
     test_markdown_editor_stress();
     test_code_editor_indented_text();
     test_rich_editor();

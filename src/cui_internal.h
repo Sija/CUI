@@ -1130,6 +1130,16 @@ typedef struct {
     bool para;
 } cui__md_scan;                      /* zero at the start of the text */
 void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out);
+/* Columns of the table that two lines begin, its header and the row of dashes, and their alignment (cui_text_align); 0: none. */
+#define CUI__MD_MAX_COLS 32
+int cui__md_table_cols(const char *head, int nh, const char *delim, int nd, uint8_t *align);
+/* The cells of a table's row, as offsets in it. Returns how many; 0: more than the view has columns. */
+typedef struct {
+    int n, npipes, pipes[CUI__MD_MAX_COLS + 1];
+    struct { int from, to, a, b; } cells[CUI__MD_MAX_COLS + 2];   /* from pipe to pipe, and the text in it: [b, b) when it is empty */
+    bool lead, trail;                /* a | in front of the first, and after the last */
+} cui__md_row;
+int cui__md_row_cells(const char *s, int n, cui__md_row *row);
 /* Where the front matter ends, the YAML between two --- at the top of the text; 0 when there is none. */
 int cui__md_front_end(const char *s, int n);
 /* The color of an alert, by the number that cui__md_source_line.alert has. */

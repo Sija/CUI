@@ -1481,13 +1481,18 @@ static void body_markdown_editor(cui_ctx *ui) {
         "> [!WARNING]\n"
         "> The ferry does not run in strong wind.\n"
         "\n"
+        "| Train | Platform | Price |\n"
+        "|---|:-:|--:|\n"
+        "| 9:40, *direct* | 4 | 24.00 |\n"
+        "| 11:05 | 12 | 9.50 |\n"
+        "\n"
         "---\n"
         "\n"
         "```python\n"
         "def cost(days, per_day=42):  # euros\n"
         "    return days * per_day\n"
         "```\n";
-    cui_markdown_editor(ui, "markdown-editor", text, sizeof text, .height = 602, .toolbar = true, .placeholder = "Write a note");
+    cui_markdown_editor(ui, "markdown-editor", text, sizeof text, .height = 702, .toolbar = true, .placeholder = "Write a note");
 }
 /* With a click in the bold word, so its button is on. */
 static void scene_markdown_editor(cui_ctx *ui, int f) {
@@ -4999,7 +5004,7 @@ int main(int argc, char **argv) {
         { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 1030, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
-        { "markdown-editor", scene_markdown_editor, 560, 642, true },
+        { "markdown-editor", scene_markdown_editor, 560, 742, true },
         { "rich-editor", scene_rich_editor, 760, 430, true },
         { "diff-view", scene_diff_view, 900, 480, true },
         { "inspector", scene_inspector, 520, 640, true }, { "log-console", scene_log_console, 820, 440, true }, { "terminal", scene_terminal, 820, 420, true }, { "emoji-picker", scene_emoji_picker, 720, 470, true }, { "chat", scene_chat, 560, 440, true },

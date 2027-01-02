@@ -13,7 +13,7 @@
 #define MD_WINDOW 64         /* how far back a closing * or _ looks for its opener */
 #define MD_MAX_RUN 64        /* longer runs of * _ ~ are plain text */
 #define MD_MAX_TICKS 32      /* longer runs of backticks are plain text */
-#define MD_MAX_COLS 32       /* table columns beyond this are dropped */
+#define MD_MAX_COLS CUI__MD_MAX_COLS   /* table columns beyond this are dropped */
 
 /* ------------------------------------------------------------------------ */
 /* Lines                                                                    */
@@ -1158,14 +1158,17 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
     }
 }
 
+/* A | separates two cells, unless a \ stands in front of it. */
+static bool md_pipe(const char *s, int i) { return s[i] == '|' && !(i > 0 && s[i - 1] == '\\'); }
+
 static int md_cells(md_line T, md_line *cells, int max) {
     T = md_trim(T);
     int i = 0, n = T.len;
     if (i < n && T.s[i] == '|') i++;
-    if (n > i && T.s[n - 1] == '|' && !(n - 2 >= i && T.s[n - 2] == '\\')) n--;
+    if (n > i && md_pipe(T.s, n - 1)) n--;
     int count = 0, st = i;
     for (int k = i; k <= n; k++) {
-        if (k == n || (T.s[k] == '|' && !(k > i && T.s[k - 1] == '\\'))) {
+        if (k == n || md_pipe(T.s, k)) {
             if (count < max) {
                 md_line C = { T.s + st, k - st, T.off + st };
                 cells[count] = md_trim(C);
@@ -1208,6 +1211,36 @@ static int md_table_at(md_ctx *c, const md_line *L, int n, int i, uint8_t *align
     /* still arriving: a header row that waits for its alignment row */
     if (md_open_line(c, H) && md_trim(H).s[0] == '|') return nh;
     return 0;
+}
+
+int cui__md_table_cols(const char *head, int nh, const char *delim, int nd, uint8_t *align) {
+    md_line L[2] = { { head, nh, 0 }, { delim, nd, nh + 1 } };
+    md_ctx c;
+    memset(&c, 0, sizeof c);
+    return md_table_at(&c, L, 2, 0, align);
+}
+
+int cui__md_row_cells(const char *s, int n, cui__md_row *row) {
+    md_line T = md_trim((md_line){ s, n, 0 });
+    int np = 0;
+    row->lead = row->trail = false;
+    for (int i = T.off; i < T.off + T.len; i++) {
+        if (!md_pipe(s, i)) continue;
+        if (np == CUI_COUNTOF(row->pipes)) return 0;
+        row->pipes[np++] = i;
+    }
+    row->npipes = np;
+    row->lead = np > 0 && row->pipes[0] == T.off;
+    row->trail = np > row->lead && row->pipes[np - 1] == T.off + T.len - 1;
+    row->n = np - row->lead - row->trail + 1;
+    for (int c = 0; c < row->n; c++) {
+        int a = c + row->lead > 0 ? row->pipes[c + row->lead - 1] + 1 : T.off, b = c + row->lead < np ? row->pipes[c + row->lead] : T.off + T.len;
+        md_line C = md_trim((md_line){ s + a, b - a, a });
+        row->cells[c].from = a; row->cells[c].to = b;
+        row->cells[c].a = C.len > 0 ? C.off : b;
+        row->cells[c].b = C.len > 0 ? C.off + C.len : b;
+    }
+    return row->n;
 }
 
 static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b);
