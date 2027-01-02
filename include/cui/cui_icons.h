@@ -173,5 +173,6 @@
 #define CUI_ICON_REPEAT                   "\xee\x85\x86"
 #define CUI_ICON_RADIO                    "\xee\x85\x82"
 #define CUI_ICON_AUDIO_LINES              "\xee\x95\x9a"
+#define CUI_ICON_LIGHTBULB                "\xee\x87\x82"
 
 #endif /* CUI_ICONS_H */

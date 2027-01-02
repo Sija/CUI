@@ -1032,7 +1032,7 @@ static md_line md_scan_item(cui__md_scan *st, cui__md_source_line *out, md_line 
 
 static const struct { const char *mark, *name, *icon; cui_tone tone; } md_alerts[] = {
     { "[!note]", "Note", CUI_ICON_INFO, CUI_TONE_INFO },
-    { "[!tip]", "Tip", CUI_ICON_SPARKLES, CUI_TONE_SUCCESS },
+    { "[!tip]", "Tip", CUI_ICON_LIGHTBULB, CUI_TONE_SUCCESS },
     { "[!important]", "Important", CUI_ICON_MESSAGE_SQUARE, CUI_TONE_VIOLET },
     { "[!warning]", "Warning", CUI_ICON_TRIANGLE_ALERT, CUI_TONE_WARNING },
     { "[!caution]", "Caution", CUI_ICON_CIRCLE_ALERT, CUI_TONE_DANGER },
