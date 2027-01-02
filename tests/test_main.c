@@ -19281,6 +19281,19 @@ static void test_emoji(void) {
         run(ui, build_em, &c2, 6);   /* draws real bitmaps */
         cui_destroy(ui);
     } else printf("    (no Noto Color Emoji here: font checks skipped)\n");
+    /* Apple's font joins sequences with its own tables */
+    const char *apple = "/System/Library/Fonts/Apple Color Emoji.ttc";
+    ui = new_ctx();
+    if (cui_emoji_font_load_file(ui, apple)) {
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd", -1));                  /* thumbs up, medium tone */
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa", -1));                  /* flag: Germany */
+        CHECK(!cui_emoji_supported(ui, "\xf0\x9f\x87\xbd\xf0\x9f\x87\xbd", -1));                 /* of no country */
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7", -1));   /* family */
+        CHECK(cui_emoji_supported(ui, "\xe2\x9d\xa4\xef\xb8\x8f\xe2\x80\x8d\xf0\x9f\x94\xa5", -1));   /* heart on fire */
+        CHECK(cui_emoji_supported(ui, "#\xef\xb8\x8f\xe2\x83\xa3", -1));                         /* keycap # */
+        CHECK(!cui_emoji_supported(ui, "A", -1));
+    }
+    cui_destroy(ui);
 }
 
 /* ---- glyph atlas: grows for many sizes, shrinks back when they are gone ---- */
