@@ -361,6 +361,7 @@ struct cui__toolbar_build {
     float x, budget, h;
     bool hiding, any;
     int row, index;
+    int built;                 /* items and spacers in the row; other widgets between them are not counted */
     cui__tool_entry over[CUI__TOOL_OVERFLOW_MAX];
     int over_count;
     cui_toolbar_style style;
@@ -380,6 +381,7 @@ static bool cui__tool_place(cui__toolbar_build *b, float w) {
     b->x += (b->any ? cui__tool_gap(b) : 0) + w;
     b->any = true;
     if (!b->hiding && b->x > b->budget) b->hiding = true;
+    b->built += !b->hiding;
     return !b->hiding;
 }
 
@@ -546,6 +548,7 @@ void cui_toolbar_separator(cui_ctx *ui) {
 void cui_toolbar_spacer(cui_ctx *ui) {
     cui__toolbar_build *b = cui__slots(ui)->tb;
     if (b && b->hiding) return;
+    if (b) b->built++;
     cui_spacer(ui);
 }
 
@@ -747,7 +750,11 @@ void cui_toolbar_end(cui_ctx *ui) {
     if (!b) return;
     if (b->in_group) cui_toolbar_group_end(ui);
     b->st->total = b->x;
-    if (b->style == CUI_TOOLBAR_PLAIN) {   /* its items do not keep what is around it wide, as they go into the menu; it asks for the room of all of them */
+    int children = 0;
+    for (int c = ui->nodes[b->row].first; c >= 0; c = ui->nodes[c].next) children++;
+    /* Items do not keep what is around the strip wide, as they go into the menu; it asks for the room of all of them.
+     * With another widget in it, whose width is not known here, it stays as wide as its content, or the menu could be cut off. */
+    if (b->style == CUI_TOOLBAR_PLAIN && children == b->built) {
         cui_node *n = &ui->nodes[b->row];
         n->flags |= CUI_NF_ADAPTIVE;
         n->min_w = CUI_MIN(b->x, b->item_w) + 2 * CUI__TOOL_BAR_PAD;

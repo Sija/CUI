@@ -9443,6 +9443,8 @@ static void build_tools_flex(cui_ctx *ui, void *u) {
         cui_column(ui, .width = t->side == 3 ? CUI_FIT : CUI_FILL) cui_toolbar(ui, "tb") {
             for (int k = 0; k < 10; k++) { cui_push_id_int(ui, k); cui_toolbar_button(ui, CUI_ICON_PLUS, .tooltip = "Plus"); cui_pop_id(ui); }
             cui_toolbar_separator(ui);
+            cui_toolbar_spacer(ui);
+            if (t->on) cui_box(ui, .width = CUI_PX(80), .height = CUI_PX(20)) {}
         }
         if (t->side == 2) cui_column(ui, .width = CUI_FILL) {}
     }
@@ -9596,8 +9598,12 @@ static void test_chrome(void) {
             run(ui, build_tools_flex, &f, 4);
             cui_rect r = rect_of(ui, cui_make_id(ui, "tb"));
             float room = side == 1 ? (f.width - 10) / 2 : f.width, want = side == 2 ? fminf(room, 343) : room;
-            CHECK_NEAR(r.w, fmaxf(want, 42), 1.1f);
+            CHECK_NEAR(r.w, fmaxf(want, 42), 2.1f);   /* the spacer has a gap too */
         }
+        f.on = true;   /* another widget cannot go into the menu, so it is not squeezed */
+        f.width = 200;
+        run(ui, build_tools_flex, &f, 4);
+        CHECK(rect_of(ui, cui_make_id(ui, "tb")).w > 343 + 80);
         cui_destroy(ui);
     }
 
