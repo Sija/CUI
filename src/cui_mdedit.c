@@ -2491,12 +2491,12 @@ static bool cui__mde_tool(cui__mde *E, const char *icon, const char *name, cui_k
     return hit;
 }
 
-/* The same with a letter for an icon; it has none in the menu of a toolbar that is too narrow. */
-static bool cui__mde_letter_tool(cui__mde *E, const char *letter, float size, float dy, bool struck, const char *name, cui_key_combo keys, bool on, bool off) {
+/* The same with a struck letter for an icon; it has none in the menu of a toolbar that is too narrow. */
+static bool cui__mde_struck_tool(cui__mde *E, const char *letter, const char *name, cui_key_combo keys, bool on, bool off) {
     cui_ctx *ui = E->ui;
     int nodes = ui->node_count;
     bool hit = cui__mde_tool(E, "", name, keys, on, off);
-    if (ui->node_count > nodes) cui__letter_on(ui, ui->last_node, letter, size, dy, struck, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
+    if (ui->node_count > nodes) cui__letter_on(ui, ui->last_node, letter, 13.5f, true, on ? cui__emphasis(ui) : CUI_C(ui, FOREGROUND));
     return hit;
 }
 
@@ -2542,14 +2542,14 @@ static void cui__mde_toolbar(cui__mde *E) {
     cui_toolbar_separator(ui);
     if (cui__mde_tool(E, CUI_ICON_BOLD, "Bold", (cui_key_combo){ P, CUI_KEY_B }, (on & CUI__MD_STRONG) != 0, off)) cui__mde_toggle(E, CUI__MD_STRONG, "**");
     if (cui__mde_tool(E, CUI_ICON_ITALIC, "Italic", (cui_key_combo){ P, CUI_KEY_I }, (on & CUI__MD_EM) != 0, off)) cui__mde_toggle(E, CUI__MD_EM, "*");
-    if (cui__mde_letter_tool(E, "S", 13.5f, 0, true, "Strikethrough", (cui_key_combo){ P | CUI_MOD_SHIFT, CUI_KEY_X }, (on & CUI__MD_STRIKE) != 0, off)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
+    if (cui__mde_struck_tool(E, "S", "Strikethrough", (cui_key_combo){ P | CUI_MOD_SHIFT, CUI_KEY_X }, (on & CUI__MD_STRIKE) != 0, off)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
     if (cui__mde_tool(E, CUI_ICON_CODE, "Code", (cui_key_combo){ P, CUI_KEY_E }, (on & CUI__MD_CODE) != 0, off)) cui__mde_toggle(E, CUI__MD_CODE, "`");
     if (cui__mde_tool(E, CUI_ICON_LINK, "Link", (cui_key_combo){ P, CUI_KEY_K }, in_link, off || no_link)) cui__mde_link(E);
     cui_toolbar_separator(ui);
     if (cui__mde_tool(E, CUI_ICON_LIST, "Bulleted list", none, cui__mde_is_item(&m, CUI__MDE_BULLETS), off)) cui__mde_list(E, CUI__MDE_BULLETS);
-    if (cui__mde_tool(E, CUI_ICON_HASH, "Numbered list", none, cui__mde_is_item(&m, CUI__MDE_NUMBERS), off)) cui__mde_list(E, CUI__MDE_NUMBERS);
-    if (cui__mde_tool(E, CUI_ICON_LIST_CHECKS, "Task list", none, cui__mde_is_item(&m, CUI__MDE_TASKS), off)) cui__mde_list(E, CUI__MDE_TASKS);
-    if (cui__mde_letter_tool(E, "\xe2\x80\x9d", 20, 5, false, "Quote", none, m.quote > 0, off)) cui__mde_quote(E);
+    if (cui__mde_tool(E, CUI_ICON_LIST_ORDERED, "Numbered list", none, cui__mde_is_item(&m, CUI__MDE_NUMBERS), off)) cui__mde_list(E, CUI__MDE_NUMBERS);
+    if (cui__mde_tool(E, CUI_ICON_LIST_TODO, "Task list", none, cui__mde_is_item(&m, CUI__MDE_TASKS), off)) cui__mde_list(E, CUI__MDE_TASKS);
+    if (cui__mde_tool(E, CUI_ICON_TEXT_QUOTE, "Quote", none, m.quote > 0, off)) cui__mde_quote(E);
     cui_toolbar_separator(ui);
     if (cui__mde_tool(E, CUI_ICON_UNDO_2, "Undo", (cui_key_combo){ P, CUI_KEY_Z }, false, ro || !cui__mde_can_undo(E, false))) cui__mde_undo(E, false);
     if (cui__mde_tool(E, CUI_ICON_REDO_2, "Redo", (cui_key_combo){ P | CUI_MOD_SHIFT, CUI_KEY_Z }, false, ro || !cui__mde_can_undo(E, true))) cui__mde_undo(E, true);
