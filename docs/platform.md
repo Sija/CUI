@@ -37,7 +37,7 @@ On Windows, `cui_app_file_dialog` with `CUI_FILE_FOLDER` works from either a sin
 
 ## Held keys on macOS
 
-With the `cocoa` backend a held letter repeats, as it does on other systems, instead of offering its accents. A value of `ApplePressAndHoldEnabled` that the user set, for the app or for all apps, comes first: `defaults write <bundle id> ApplePressAndHoldEnabled -bool true` brings the accents back.
+With the `cocoa` backend a held letter repeats, as it does on other systems, instead of offering its accents. A value of `ApplePressAndHoldEnabled` that the user set, for the app or for all apps, comes first: `defaults write <bundle id> ApplePressAndHoldEnabled -bool true` brings the accents back. For a program without a bundle, give the name of its executable instead of the bundle id. An accent chosen there is typed after the letter and does not replace it.
 
 ## Window backgrounds
 
