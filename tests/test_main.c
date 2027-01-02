@@ -19293,6 +19293,29 @@ static void test_emoji(void) {
         CHECK(!cui_emoji_supported(ui, "A", -1));
     }
     cui_destroy(ui);
+    /* a broken font: A and B have glyphs past 16 bits, which would look before the start of its morx table */
+    static const unsigned char broken[196] = {
+        0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0,
+        'c', 'm', 'a', 'p', 0, 0, 0, 0, 0, 0, 0, 76, 0, 0, 0, 52,
+        'm', 'a', 'x', 'p', 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 0, 6,
+        'm', 'o', 'r', 'x', 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 44,
+        's', 'b', 'i', 'x', 0, 0, 0, 0, 0, 0, 0, 180, 0, 0, 0, 16,
+        /* cmap, format 12: A and B to 0xFFFFFFEC and the next, C to 1 */
+        0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 2,
+        0, 0, 0, 'A', 0, 0, 0, 'B', 0xFF, 0xFF, 0xFF, 0xEC, 0, 0, 0, 'C', 0, 0, 0, 'C', 0, 0, 0, 1,
+        /* morx: a chain with one subtable, which replaces glyphs by a lookup of format 0 */
+        0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 20, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0,
+        /* maxp: 2 glyphs; sbix: an empty strike of 20 pixels */
+        0, 1, 0, 0, 0, 2, 0, 0,
+        0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 20, 0, 72,
+    };
+    ui = new_ctx();
+    CHECK(cui_emoji_font_load_memory(ui, broken, sizeof broken, false));
+    CHECK(cui_emoji_supported(ui, "C", -1));
+    CHECK(!cui_emoji_supported(ui, "A", -1));
+    CHECK(!cui_emoji_supported(ui, "AB", -1));
+    cui_destroy(ui);
 }
 
 /* ---- glyph atlas: grows for many sizes, shrinks back when they are gone ---- */

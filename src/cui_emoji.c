@@ -47,8 +47,8 @@ typedef struct cui__emoji {
 static uint16_t cui__be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static uint32_t cui__be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 /* bounded reads in a table held in memory: out of range reads 0 */
-static int cui__t16(const uint8_t *t, uint32_t len, uint64_t off) { return t && off + 2 <= len ? cui__be16(t + off) : 0; }
-static uint32_t cui__t32(const uint8_t *t, uint32_t len, uint64_t off) { return t && off + 4 <= len ? cui__be32(t + off) : 0; }
+static int cui__t16(const uint8_t *t, uint32_t len, uint64_t off) { return t && off <= len && len - off >= 2 ? cui__be16(t + off) : 0; }
+static uint32_t cui__t32(const uint8_t *t, uint32_t len, uint64_t off) { return t && off <= len && len - off >= 4 ? cui__be32(t + off) : 0; }
 #define CUI__T16(t, len, off) cui__t16((t), (len), (uint64_t)(off))
 #define CUI__T32(t, len, off) cui__t32((t), (len), (uint64_t)(off))
 
@@ -284,7 +284,10 @@ static int cui__em_cmap(const cui__emoji *e, uint32_t cp) {
             uint32_t a = CUI__T32(t, L, g), b = CUI__T32(t, L, g + 4);
             if (cp < a) hi = mid;
             else if (cp > b) lo = mid + 1;
-            else return (int)(CUI__T32(t, L, g + 8) + (cp - a));
+            else {
+                uint64_t gid = (uint64_t)CUI__T32(t, L, g + 8) + (cp - a);
+                return gid < 0xFFFF ? (int)gid : 0;   /* glyphs have 16 bits, also where a broken font says more */
+            }
         }
         return 0;
     }
