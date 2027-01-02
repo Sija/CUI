@@ -1958,8 +1958,9 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * its highlighter), indented code, horizontal rules (--- *** ___) and pipe
  * tables with an alignment row (drawn with cui_table, scrolling sideways when
  * narrower than their columns). Comments, <!-- -->, are not shown.
- * HTML tags show as written, in the colors of code. Everything else (reference
- * links, footnotes, math) shows as plain text. Containers nest at most 12 deep; deeper content shows as text.
+ * HTML tags show as written, in the font and the colors of code, and a block of
+ * HTML keeps its lines. Everything else (reference links, footnotes, math) shows
+ * as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
  * With .streaming set (text still arriving, as in an AI reply), an unclosed
  * **, *, ~~, `, [link] or (url) at the very end renders as if it were

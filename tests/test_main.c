@@ -17645,6 +17645,23 @@ static void test_markdown_editor_toolbar(void) {
 }
 
 /* Tags and comments are in the colors of code, and nothing that only looks like one is. */
+/* Where the last character drawn begins, and what the text takes up. */
+static float last_text_x(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    float x = 0;
+    for (int i = 0; i + 3 < dd->vertex_count; i++) if (dd->vertices[i].mode == CUI_SHADE_TEXT && dd->vertices[i + 3].mode == CUI_SHADE_TEXT) x = dd->vertices[i].x;
+    return x;
+}
+static cui_rect text_bounds(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    float y0 = 1e9f, y1 = -1e9f;
+    for (int i = 0; i < dd->vertex_count; i++) {
+        if (dd->vertices[i].mode != CUI_SHADE_TEXT) continue;
+        y0 = fminf(y0, dd->vertices[i].y); y1 = fmaxf(y1, dd->vertices[i].y);
+    }
+    return (cui_rect){ 0, y0, 0, y1 - y0 };
+}
+
 static void build_md_html(cui_ctx *ui, void *data) {
     const char *const *t = data;
     cui_column(ui, .pad = 20, .width = CUI_PX(600)) cui_markdown(ui, "md", t[0], .color = t[1] ? cui_color_of(ui, CUI_COLOR_FOREGROUND) : (cui_color){ 0 });
@@ -17679,6 +17696,39 @@ static void test_markdown_html(void) {
             }
         }
     }
+    /* a block of HTML keeps its lines and how far they are in, a paragraph with tags does not */
+    static const struct { const char *text; int lines; } blocks[] = {
+        { "<div>\n  <p>x</p>\n</div>", 3 }, { "</DIV>\nx", 2 }, { "<custom-tag a='b'>\nx", 2 }, { "x\n<div>\ny", 3 }, { "- <div>\n  x\n  </div>", 3 },
+        { "<b>x</b>\ny", 1 }, { "x\n<b>\ny", 1 }, { "<divx y\nz", 1 }, { "<!doctype html>\nx", 2 }, { "a\nb", 1 }, { "<b>x</b>  \ny", 2 },
+    };
+    const char *one[] = { "x", NULL };
+    run(ui, build_md_html, one, 2);
+    float line = 13 * 1.6f;
+    for (int i = 0; i < (int)(sizeof blocks / sizeof blocks[0]); i++) {
+        const char *data[] = { blocks[i].text, NULL };
+        run(ui, build_md_html, data, 2);
+        cui_rect t = text_bounds(ui);
+        CHECK_NEAR(t.h / line, (float)blocks[i].lines - 0.5f, 0.45f);
+    }
+    float at[3];
+    static const char *const inside[] = { "<div>\n<", "<div>\n  <", "  <div>\n      <" };
+    for (int i = 0; i < 3; i++) {
+        const char *data[] = { inside[i], NULL };
+        run(ui, build_md_html, data, 2);
+        at[i] = last_text_x(ui);
+    }
+    CHECK(at[1] > at[0] + 8);
+    CHECK_NEAR(at[2] - at[0], 2 * (at[1] - at[0]), 1.5f);   /* glyphs stand on whole pixels */
+    /* tags are in the code font: an i is as wide as an m */
+    static const char *const wide[] = { "<iiii>.", "<mmmm>.", "iiii.", "mmmm." };
+    float end[4];
+    for (int i = 0; i < 4; i++) {
+        const char *data[] = { wide[i], NULL };
+        run(ui, build_md_html, data, 2);
+        end[i] = last_text_x(ui);
+    }
+    CHECK_NEAR(end[0], end[1], 0.6f);
+    CHECK(end[3] > end[2] + 10);
     cui_destroy(ui);
 }
 

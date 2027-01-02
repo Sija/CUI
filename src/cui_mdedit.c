@@ -387,7 +387,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             memset(st + at + row.cells[c].from, CUI__MD_MARK | CUI__MDE_SPACE, (size_t)(row.cells[c].to - row.cells[c].from));
             if (l->table == CUI__MDE_DASHES) { memset(st + from, CUI__MD_MARK, (size_t)(to - from)); continue; }
             cui__md_inline_styles(ui, L->text + from, to - from, st + from);
-            cui__md_html(L->text, L->style, from, to, L->html);
+            cui__md_html(L->text, L->style, from, to, L->html, 0);
         }
         return;
     }
@@ -398,7 +398,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
             const cui__mde_line *m = &L->lines[q];
             memset(st + m->start, CUI__MD_MARK | CUI__MD_PREFIX, (size_t)m->m.content);
         }
-    cui__md_html(L->text, L->style, from, to, L->html);
+    cui__md_html(L->text, L->style, from, to, L->html, 0);
 }
 
 static bool cui__mde_same_line(const cui__mde_line *a, const cui__mde_line *b) {
