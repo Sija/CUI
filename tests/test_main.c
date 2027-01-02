@@ -17699,6 +17699,9 @@ static void test_markdown_details(void) {
         { "<details>\n\n- ```\n  x\n\n</details>\nafter", "Detailsafter", NULL },
         { "<details>\na\n\n    ```\n</details>\nafter", "Detailsafter", "DetailsPlain.a```after" },   /* a fence this far in is code itself */
         { "<details>\n    ```\n    </details>\n    ```\n</details>z", "Detailsz", "DetailsPlain.</details>z" },
+        { "<details>\n    > ```\n    > </details>\n    > ```\n</details>z", "Detailsz", NULL },   /* the indentation of the text goes before the marks */
+        { "<details>\n    - ```\n      </details>\n      ```\n    > a\n\n</details>z", "Detailsz", NULL },
+        { "<details>\n    <details>\n        a\n    </details>\n    ```\n    </details>\n    ```\n</details>z", "Detailsz", NULL },
         { "<details>\n- > ```\n  > </details>\n  > ```\n</details>z", "Detailsz", NULL },
     };
     for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {

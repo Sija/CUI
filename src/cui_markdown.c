@@ -1809,11 +1809,12 @@ int cui__md_row_cells(const char *s, int n, cui__md_row *row) {
 /* Where a line stands among the blocks around it, as md_blocks will have it, without building them. Zero at the start. */
 typedef struct {
     struct { int ind, col; } in[MD_MAX_DEPTH + 1];   /* the quotes (col 0) and list items it is in; of these the columns of the marker and the text */
-    int depth, flen, strip;
+    struct { int html, strip; } at[MD_MAX_DEPTH + 2];   /* for the lines in so many of them: how many details are open whose tag no empty line
+                                 * ended yet, and the columns their text is further in, which make no code (-1 not known yet) */
+    int depth, flen;
     char fence;                 /* in a fenced code block */
     bool para, comment;         /* in a paragraph, in a comment that is a block */
     bool begins, indented;      /* of the last line: it begins its paragraph; it is code by its indentation */
-    bool html;                  /* behind a tag of details up to an empty line, where indented text is no code: strip, -1 not known yet */
 } md_walk;
 
 /* Whether a comment ends behind the offset off. */
@@ -1824,6 +1825,14 @@ static bool md_comment_ends(md_ctx *c, int off) {
     return off < c->comments_end;
 }
 
+/* A line at depth k without the columns that the text of details is further in. */
+static md_line md_walk_strip(md_walk *W, int k, md_line T) {
+    if (md_blank(T)) W->at[k].html = 0;
+    if (!W->at[k].html) return T;
+    if (W->at[k].strip < 0) W->at[k].strip = md_indent(T, NULL);
+    return md_strip_cols(T, W->at[k].strip);
+}
+
 /* Takes the next line. Returns what it is: BK_PARA, BK_HEADING (# or the line below its text), BK_CODE, BK_HR, BK_DETAILS for
  * its tags and BK_NONE when it is empty or a comment. *out is the line without the marks of what it is in. */
 static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
@@ -1831,7 +1840,9 @@ static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
     md_marker m;
     int k = 0, b, ind, level;
     W->begins = W->indented = false;
-    for (; k < W->depth; k++) {
+    for (;; k++) {
+        T = md_walk_strip(W, k, T);
+        if (k == W->depth) break;
         ind = md_indent(T, &b);
         if (!W->in[k].col) {
             if (ind >= 4 || b >= T.len || T.s[b] != '>') break;
@@ -1851,13 +1862,8 @@ static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
             return BK_HEADING;
         }
         W->depth = k;
-        W->para = W->comment = W->html = false;
+        W->para = W->comment = false;
         W->fence = 0;
-    }
-    if (md_blank(T)) W->html = false;
-    else if (W->html) {
-        if (W->strip < 0) W->strip = md_indent(T, NULL);
-        T = md_strip_cols(T, W->strip);
     }
     if (W->fence) {
         if (md_fence_close(T, W->fence, W->flen)) W->fence = 0;
@@ -1885,8 +1891,8 @@ static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
             W->in[W->depth].col = ind + m.w + (apart ? sp : 1);
             T = md_skip(T, apart ? b : 1);
         } else break;
-        W->depth++;
-        W->para = W->html = false;
+        W->at[++W->depth].html = 0;
+        W->para = false;
         *out = T;
         if (md_blank(T)) return BK_NONE;
     }
@@ -1904,8 +1910,9 @@ static int md_walk_line(md_ctx *c, md_walk *W, md_line L, md_line *out) {
     bool closing, comment = false;
     const int details = md_tag_at(T, 0, "details", 0, &closing, &comment);
     if (details == 0 || (details > 0 && closing) || md_tag_at(T, 0, "summary", 0, &closing, &comment) == 0) {
-        W->html = details < 0 || !closing;
-        W->strip = -1;
+        int *html = &W->at[W->depth].html;
+        *html = details < 0 ? CUI_MAX(*html, 1) : closing ? CUI_MAX(*html - 1, 0) : *html + 1;
+        W->at[W->depth].strip = -1;
         return BK_DETAILS;
     }
     W->begins = !para;
@@ -2285,7 +2292,7 @@ static void md_cut_partial(md_line *L) {
  * the details, *rest is what stands after </details>. Without that, *ends is false and it goes on to the end. */
 static int md_details_text(md_ctx *c, const md_line *L, int n, int i, md_line first, md_line **text, int *count, bool *ends, md_line *rest) {
     md_comment_ends(c, 0);
-    md_walk W = { .html = true, .strip = -1 };
+    md_walk W = { .at[0] = { 1, -1 } };
     md_line T;
     bool closing, comment = false;
     int depth = 1, j = i, cut = 0;
