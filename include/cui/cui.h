@@ -1960,13 +1960,13 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * narrower than their columns). Comments, <!-- -->, are not shown.
  * <details> shows its <summary> and opens the markdown below it on a click; it
  * starts open with the attribute `open`, and the view keeps the state.
- * Other HTML tags show as written, in the font and the colors of code, the text
- * between two of them has that font too, and a block of
- * HTML keeps its lines. Everything else (reference links, footnotes, math) shows
+ * <kbd>Ctrl</kbd> shows as a key. Other HTML tags show as written, in the font
+ * and the colors of code, the text between two of them has that font too, and a
+ * block of HTML keeps its lines. Everything else (reference links, footnotes, math) shows
  * as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
  * With .streaming set (text still arriving, as in an AI reply), an unclosed
- * **, *, ~~, `, [link] or (url) at the very end renders as if it were
+ * **, *, ~~, `, [link], (url) or <kbd> at the very end renders as if it were
  * closed, markers that may still grow are held back, and an unfinished
  * table row or heading underline waits for its line, so appending text never
  * flickers between styles. An unclosed code fence always runs to the end.

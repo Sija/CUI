@@ -1808,7 +1808,7 @@ static char md_notes[2048] =
     "- The offline banner waits 2 s before it appears\n"
     "  - It no longer flickers on a slow network\n"
     "  - Retry keeps your scroll position\n"
-    "- Attachments upload in the background\n"
+    "- Attachments upload in the background; <kbd>Ctrl</kbd> <kbd>U</kbd> shows how far they are\n"
     "\n"
     "### Before you ship\n"
     "\n"

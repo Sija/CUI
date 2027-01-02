@@ -17778,6 +17778,31 @@ static void test_markdown_link_ring(void) {
         cui_destroy(ui);
     }
 }
+/* <kbd> is a key: a box around its text, without the tags. */
+static void test_markdown_keys(void) {
+    printf("markdown: keys\n");
+    static const struct { const char *text; int keys, letters; bool streaming; } cases[] = {
+        { "<kbd>Ctrl</kbd> + <kbd title='k'>K</kbd>", 2, 6 }, { "<KBD>a</KBD><kbd>b</kbd >", 2, 2 },
+        { "<kbd>a *b* `c` &lt;</kbd>", 1, 4 }, { "<kbd>\n a\nb\n</kbd>", 1, 2 }, { "<kbd>a<br>b</kbd>", 2, 2 },
+        { "<kbd><kbd>a</kbd>+<kbd>b</kbd></kbd>c", 2, 4 }, { "<kbd></kbd>x<kbd> </kbd>", 0, 1 },
+        { "# <kbd>a</kbd>", 1, 1 }, { "> **[<kbd>a</kbd>](u)**", 1, 1 }, { "1<kbd>a</kbd>2", 1, 3 },
+        { "<div>\n<kbd>a</kbd>\n</div>", 1, 12 }, { "<details><summary><kbd>a</kbd></summary></details>", 1, 1 },
+        { "<kbd>a", 0, 6 }, { "a</kbd>", 0, 7 }, { "`<kbd>a</kbd>`", 0, 12 }, { "\\<kbd>a</kbd>", 0, 12 }, { "<kbdx>a</kbdx>", 0, 14 },
+        { "<kbd>a<!-- </kbd> -->", 0, 6 },
+        { "x <k", 0, 1, true }, { "x <kbd", 0, 1, true }, { "x <kbd>a", 1, 2, true }, { "x <kbd>a</kb", 1, 2, true }, { "x <kbd><kbd>a", 1, 2, true },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text, .streaming = cases[i].streaming };
+        run(ui, build_md_details, &t, 3);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        int boxes = 0;
+        for (int q = 0; q < dd->vertex_count; q++) boxes += dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0;
+        CHECK(boxes == 4 * cases[i].keys && glyphs(ui) == cases[i].letters);
+        if (boxes != 4 * cases[i].keys || glyphs(ui) != cases[i].letters) printf("    [%s] %d keys, %d letters\n", cases[i].text, boxes / 4, glyphs(ui));
+        cui_destroy(ui);
+    }
+}
 /* A URL in a tag ends at its quote or bracket. */
 static void test_markdown_tag_links(void) {
     static const char *const cases[] = { "<a href=\"https://a.b/c\">x</a>", "<a href='https://a.b/c'/>", "<p\na=\"https://a.b/c\">\nx\n</p>", "\"https://a.b/c\"" };
@@ -23541,6 +23566,7 @@ int main(void) {
     test_markdown_scroll();
     test_markdown_tag_links();
     test_markdown_link_ring();
+    test_markdown_keys();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();
