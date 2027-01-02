@@ -17079,6 +17079,14 @@ static void test_markdown_editor_keys(void) {
         { "**{\\*x}** b", CUI_KEY_B, P, "{\\*x} b" },
         { "**{\\*x}** b", CUI_KEY_I, P, "***{\\*x}*** b" },
         { "**{\\*x** b}", CUI_KEY_I, P, "***{\\*x** b}*" },
+        { "`**|**`", CUI_KEY_B, P, "`**|**`" },                         /* in code they are no marks */
+        { "a \\*|* b", CUI_KEY_I, P, "a \\**|** b" },                     /* nor is an escaped one */
+        { "> **on|e\ntwo**", CUI_KEY_B, P, "> on|e\ntwo" },             /* a quote goes on without its mark */
+        { "-     **on|e**", CUI_KEY_B, P, "-     **on|e**" },           /* code in an item */
+        { "10. a\n    > ```\n    > # co|de", CUI_KEY_B, P, "10. a\n    > ```\n    > # co|de" },   /* a fence in a quote in an item */
+        { "- ```\n  x\n# on|e", CUI_KEY_B, P, "- ```\n  x\n# **on|e**" },       /* a fence ends with its item, */
+        { "   ```\nx\n    ```\nco|de", CUI_KEY_B, P, "   ```\nx\n    ```\nco|de" },   /* and not with a mark that far in */
+        { "- a\n# b\n    co|de", CUI_KEY_B, P, "- a\n# b\n    co|de" },         /* no list after the heading */
     };
     mde_cases(ui, &c, marks, (int)(sizeof marks / sizeof marks[0]));
     const mde_case lists[] = {
@@ -17176,6 +17184,19 @@ static void test_markdown_editor_keys(void) {
     c.any_refused = c.any_changed = false;
     key(ui, build_mde, &c, CUI_KEY_B, P);
     CHECK(c.any_refused && !c.any_changed && mde_is(&c, "ab{cd}ef"));
+    /* also when only the counting after it does not fit, and then there is nothing to undo or redo */
+    for (int room = 5; room >= 4; room--) {
+        const char *was = "8. a\n9. b";
+        c.cap = sizeof c.buf;
+        mde_set(ui, &c, "8. a|\n9. b");
+        c.cap = strlen(was) + 1 + (size_t)room;
+        c.any_refused = c.any_changed = false;
+        key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+        if (room == 5) { CHECK(!c.any_refused && mde_is(&c, "8. a\n9. |\n10. b")); continue; }
+        CHECK(c.any_refused && !c.any_changed && mde_is(&c, "8. a|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P | S);
+        CHECK(strcmp(c.buf, was) == 0);
+    }
     cui_destroy(ui);
 }
 
@@ -17493,6 +17514,22 @@ static void test_markdown_editor_toolbar(void) {
     cui_rect er = rect_of(ui, cui_make_id(ui, "md"));
     click_at(ui, build_mde, &c, er.x + er.w - 10, er.y - 12);
     CHECK(c.r.cursor == 2);
+
+    /* its menu has the keys while it is open, also when a button takes the press; and one that is open closes with the editing */
+    cui_set_click_on_press(ui, true);
+    mde_set(ui, &c, "a|b\nc");
+    CHECK(mde_menu(ui, &c, "Text style", 1));
+    CHECK(mde_is(&c, "# a|b\nc"));
+    cui_set_click_on_press(ui, false);
+    mde_set(ui, &c, "a|b");
+    CHECK(mde_press(ui, &c, "Text style"));
+    key(ui, build_mde, &c, CUI_KEY_DOWN, 0);
+    key(ui, build_mde, &c, CUI_KEY_DOWN, 0);
+    c.ro = true;
+    key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+    run(ui, build_mde, &c, 3);
+    c.ro = false;
+    CHECK(strcmp(c.buf, "ab") == 0);
 
     /* too narrow for all: the others are in the menu */
     c.width = 240;

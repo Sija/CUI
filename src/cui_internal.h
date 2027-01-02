@@ -1123,7 +1123,7 @@ typedef struct {
     int lang, lang_len;              /* language of an opening fence */
 } cui__md_source_line;
 typedef struct {
-    int quote, fence_len, fence_col;
+    int quote, fence_len, fence_col; /* fence_col: the column of the text of the item that the fence is in */
     int items[2], cols[2][16];       /* the list items that the text is in, from the outermost, and the columns of their text: outside of quotes, and in one */
     char fence;
     uint8_t alert;

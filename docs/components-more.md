@@ -956,7 +956,7 @@ Headings are larger, bold, italic, struck text, inline code and links look as th
 
 `.toolbar = true` puts a row of buttons above the text: a menu with plain text and four levels of headings, bold, italic, struck text, code, link, bulleted, numbered and task lists, quote, undo and redo. Headings, lists and quotes take the whole lines of the selection, and a list or quote button that is on takes the marks away again. Buttons that do not fit go into a menu at the end, as in every [toolbar](#toolbar). In code and in front matter all but undo and redo are off.
 
-Tables and images show as their source. The markdown view does not know alerts and front matter yet: it shows an alert as a quote, and front matter as a rule and text. Text is laid out from left to right, one character after the other, as in the other editors, so for writing Arabic or Persian the editor is not ready yet.
+Tables and images show as their source, and so does a quote that begins behind a list marker, `- > text`. The markdown view does not know alerts and front matter yet: it shows an alert as a quote, and front matter as a rule and text. Text is laid out from left to right, one character after the other, as in the other editors, so for writing Arabic or Persian the editor is not ready yet.
 
 Ctrl+Click (Cmd+Click on a Mac, or Click when `read_only`) on a link or an image, on its text or its address, reports where it goes in `clicked_link`. That is the address or path as it is written, so a relative path is yours to resolve; a bare `www.` address gets `http://` in front. With the key held, the pointer turns into a hand over a link and a tooltip shows the address. Links are not checked, `javascript:` ones too: validate `clicked_link` before passing it to an opener.
 

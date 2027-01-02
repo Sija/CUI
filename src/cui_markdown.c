@@ -1045,10 +1045,10 @@ static uint8_t md_alert(md_line T) {
 void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out) {
     memset(out, 0, sizeof *out);
     md_line L = { s, n, 0 }, T;
-    int depth, b;
+    int depth, b, outer = st->items[0] ? st->cols[0][st->items[0] - 1] : 0;   /* a quote in an item is indented by it */
     if (st->fence) {
-        T = md_quotes(L, st->quote, 4, &depth);
-        if (depth == st->quote) {
+        T = md_quotes(L, st->quote, 4 + outer, &depth);
+        if (depth == st->quote && (md_blank(T) || md_indent(T, NULL) >= st->fence_col)) {
             bool close = md_fence_close(md_strip_cols(T, st->fence_col), st->fence, st->fence_len);
             out->kind = close ? CUI__MDL_FENCE : CUI__MDL_CODE;
             out->quote = (uint8_t)depth;
@@ -1059,9 +1059,20 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
             if (close) st->fence = 0;
             return;
         }
-        st->fence = 0;   /* the quote it was in ended */
+        st->fence = 0;   /* the quote or the item it was in ended */
     }
-    T = md_quotes(L, MD_MAX_DEPTH, 4 + (st->items[0] ? st->cols[0][st->items[0] - 1] : 0), &depth);
+    T = md_quotes(L, MD_MAX_DEPTH, 4 + outer, &depth);
+    md_marker m;
+    bool item = st->items[0] && md_indent(T, &b) < 4 + outer && md_list_marker(md_skip(T, b), &m);   /* the next one of the list around the quote */
+    if (depth < st->quote && st->para && !md_blank(T) && !md_interrupts(T) && !item) {   /* goes on with the quote's paragraph without its mark */
+        out->kind = CUI__MDL_TEXT;
+        out->quote = (uint8_t)depth;
+        out->quote_end = T.off;
+        out->indent = md_indent(T, &b);
+        out->content = out->text = T.off + b;
+        out->text_end = n;
+        return;
+    }
     if (depth != st->quote) { st->items[1] = 0; st->para = false; }
     if (depth > 0) st->items[0] = md_items_at(st, 0, md_indent(L, NULL));   /* a quote may be in an item, which goes on after it */
     bool mark = depth == 1 && st->quote == 0 && !st->items[0] && md_indent(T, NULL) < 4 && (st->alert = md_alert(T)) != 0;   /* only a quote's first line */
@@ -1082,14 +1093,14 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
     T = md_skip(T, b);
     /* a lone - or = is not taken for an underline: it may become a list item, and the line above would jump */
     int setext = st->para && rel < 4 && (in || !in_list) && md_trim(T).len > 1 ? md_setext(T) : 0;
-    md_marker m;
     bool was_para = st->para;
     if (setext) { out->kind = CUI__MDL_UNDERLINE; out->level = (uint8_t)setext; st->para = false; return; }
     if (rel < 4 && md_hrule(T)) { out->kind = CUI__MDL_RULE; st->para = false; st->items[q] = in; return; }
     if (rel < 4 && md_list_marker(T, &m) && (!was_para || in_list || (!md_blank(md_skip(T, m.w)) && (!m.ordered || m.num == 1)))) {
         st->items[q] = in;
         T = md_scan_item(st, out, T, &m, ind);
-    } else if (!was_para) st->items[q] = in;
+        if (!out->task && md_indent(T, NULL) >= 4) { out->kind = CUI__MDL_CODE; out->indented = true; out->content = out->text = T.off; return; }
+    } else if (!was_para || (rel < 4 && md_interrupts(T))) st->items[q] = in;
     out->content = out->text = T.off;
 
     int level, len;
@@ -1102,7 +1113,7 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
     } else if (rel < 4 && md_fence(T, &ch, &len, &C)) {
         out->kind = CUI__MDL_FENCE;
         out->lang = C.off; out->lang_len = C.len;
-        st->fence = ch; st->fence_len = len; st->fence_col = out->list ? out->content_col : ind;
+        st->fence = ch; st->fence_len = len; st->fence_col = out->list ? out->content_col : in ? st->cols[q][in - 1] : 0;
         st->para = false;
     } else {
         out->kind = CUI__MDL_TEXT;
