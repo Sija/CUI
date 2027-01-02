@@ -1973,7 +1973,6 @@ static void cui__mde_pointer(cui__mde *E) {
     E->over_bar = E->known && E->max_sy > 0 && ui->mx >= E->br.x + E->br.w - CUI__MDE_BAR;
     bool opens = E->known && E->in.hovered && !E->over_bar && !st->drag && !st->bar_drag && (E->prim || E->o->read_only);
     const char *link = opens ? cui__mde_link_under(E) : NULL;
-    if (link) cui__tooltip_passive(ui, E->id, link);
     if (E->in.hovered) cui__set_cursor(ui, link ? CUI_CURSOR_HAND : E->over_bar ? CUI_CURSOR_ARROW : CUI_CURSOR_TEXT);
     if (E->known) {
         bool eol;
