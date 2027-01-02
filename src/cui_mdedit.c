@@ -884,7 +884,7 @@ static bool cui__mde_code_comment(const cui__mde *E, int a, int b, int fence, co
             if (*to >= b) return true;
             i = *to - 1;
         } else if (c == '"' || c == '\'') quote = !markup || tag ? c : 0;
-        else if (c == '<') tag = true;
+        else if (c == '<' && i + 1 < end) tag = s[i + 1] == '/' || ((s[i + 1] | 32) >= 'a' && (s[i + 1] | 32) <= 'z');   /* one with a space behind it is text */
         else if (c == '>') tag = false;
     }
     return false;
