@@ -1132,6 +1132,7 @@ typedef struct {
     bool starts;                     /* a text line that begins its paragraph, or the first of a comment */
     bool list, ordered, task, checked;
     bool indented;                   /* code by its indentation, not in a fence */
+    bool closes;                     /* a fence that ends its code */
     char ch;                         /* list marker: - * + or . ) after a number */
     int num;
     int quote_end, marker, marker_end, box, content;   /* after the > marks; the list marker; its [ ]; after all of them */

@@ -18509,6 +18509,7 @@ static void test_markdown_editor_comments(void) {
         { "```css\n/* it's */ a /* b| */\n```", TOGGLE, "```css\n/* it's */ a b|\n```" },
         { "```html\n<a b='<!-- c| -->'>\n```", TOGGLE, "```html\n<a b='<!-- c| -->'>\n```" },
         { "```html\nit's <!-- b| -->\n```", TOGGLE, "```html\nit's b|\n```" },
+        { "> ```\n> a\n```|\nb\n```\nc", TOGGLE, "> ```\n> a\n<!-- ```|\nb\n``` -->\nc" },       /* the code of the quote ended with it */
         { "a <!-- b|c --> d", CUI_KEY_B, CUI_MOD_PRIMARY, "a <!-- b|c --> d" },   /* in a comment there are no styles and links */
         { "a <!-- {bc} --> d", CUI_KEY_K, CUI_MOD_PRIMARY, "a <!-- {bc} --> d" },
         { "{a <!-- b --> c}", CUI_KEY_B, CUI_MOD_PRIMARY, "**{a <!-- b --> c}**" },

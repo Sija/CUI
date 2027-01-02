@@ -1624,6 +1624,7 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
             out->text_end = n;
             out->indent = md_indent(T, NULL);
             out->alert = st->alert;
+            out->closes = close && !st->comment;
             if (close) { st->fence = 0; st->comment = false; }
             return;
         }

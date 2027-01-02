@@ -313,6 +313,7 @@ static void cui__mde_scan(cui_ctx *ui, cui__mde_layout *L) {
         l->front = l->start < front;
         if (l->front) {
             l->m.kind = k == 0 || at > front ? CUI__MDL_FENCE : CUI__MDL_CODE;
+            l->m.closes = k > 0 && at > front;
             l->m.text_end = l->end - l->start;
         }
         cui__md_scan was = scan;
@@ -1547,11 +1548,7 @@ static int cui__mde_item_text(const cui__mde_layout *L, int k, int col) {
 
 /* Whether line k is code between two fences, or the fence at its end. */
 static bool cui__mde_in_fence(const cui__mde_layout *L, int k) {
-    const cui__mde_line *lines = L->lines;
-    int j = k;
-    if (lines[k].m.kind != CUI__MDL_FENCE) return lines[k].fence >= 0;
-    while (j > 0 && lines[j - 1].m.kind == CUI__MDL_FENCE) j--;   /* some in a row: every other one begins an empty block */
-    return ((k - j) & 1) != (j > 0 && lines[j - 1].fence >= 0);
+    return L->lines[k].m.kind == CUI__MDL_FENCE ? L->lines[k].m.closes : L->lines[k].fence >= 0;
 }
 
 /* ---- comments ---- */
@@ -2362,8 +2359,8 @@ static void cui__mde_line_ground(cui_ctx *ui, const cui__mde_paint *p, int k, cu
     float above = l->grid ? l->pad : 0;
     if (l->m.quote) cui_draw_rect(ui, (cui_rect){ r.x - 9, r.y - above, 3, r.h + above + l->below }, CUI_CORNERS(0), l->m.alert ? p->alerts[l->m.alert - 1] : p->rail);
     if (cui__mde_code(l)) {
-        bool first = k == 0 || !cui__mde_code(l - 1) || (l->m.kind == CUI__MDL_FENCE && l->fence < 0 && l[-1].m.kind == CUI__MDL_FENCE);
-        bool last = k == p->L->nlines - 1 || !cui__mde_code(l + 1);
+        bool first = k == 0 || !cui__mde_code(l - 1) || (l->m.kind == CUI__MDL_FENCE && !l->m.closes);
+        bool last = k == p->L->nlines - 1 || !cui__mde_code(l + 1) || (l[1].m.kind == CUI__MDL_FENCE && !l[1].m.closes);
         cui_corners c = { first ? 5.0f : 0, first ? 5.0f : 0, last ? 5.0f : 0, last ? 5.0f : 0 };
         float in = l->m.quote ? 0 : 6;
         cui_draw_rect(ui, (cui_rect){ r.x - in, r.y, r.w + in + 6, r.h }, c, p->code_band);
