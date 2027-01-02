@@ -18504,6 +18504,11 @@ static void test_markdown_editor_comments(void) {
         { "```c\n{// a\nb}\n```", TOGGLE, "```c\n// {// a\n// b}\n```" },   /* not all of them are one */
         { "```json\na|\n```", TOGGLE, "```json\na|\n```" },            /* has none */
         { "```\na|\n```", TOGGLE, "```\na|\n```" },
+        { "```css\na[b=\"/* c| */\"]\n```", TOGGLE, "```css\na[b=\"/* c| */\"]\n```" },   /* in a string it is none */
+        { "```css\na[b='\\'/*'] /* \"c|\" */\n```", TOGGLE, "```css\na[b='\\'/*'] \"c|\"\n```" },
+        { "```css\n/* it's */ a /* b| */\n```", TOGGLE, "```css\n/* it's */ a b|\n```" },
+        { "```html\n<a b='<!-- c| -->'>\n```", TOGGLE, "```html\n<a b='<!-- c| -->'>\n```" },
+        { "```html\nit's <!-- b| -->\n```", TOGGLE, "```html\nit's b|\n```" },
         { "a <!-- b|c --> d", CUI_KEY_B, CUI_MOD_PRIMARY, "a <!-- b|c --> d" },   /* in a comment there are no styles and links */
         { "a <!-- {bc} --> d", CUI_KEY_K, CUI_MOD_PRIMARY, "a <!-- {bc} --> d" },
         { "{a <!-- b --> c}", CUI_KEY_B, CUI_MOD_PRIMARY, "**{a <!-- b --> c}**" },

@@ -836,21 +836,55 @@ static bool cui__mde_out_done(cui__mde *E, cui__mde_out *w, int a, int b, int ki
     return true;
 }
 
-/* The comment that [a, b) is in, marks and all; a mark that opens one again in it is text. fence: that of the code to look in,
- * -1 for the text. */
-static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int fence, const char *open, const char *close, int *from, int *to) {
-    int no = (int)strlen(open), nc = (int)strlen(close), least = fence >= 0 ? E->L->lines[fence].end : 0;
-    for (int i = CUI_MIN(a, E->len - no); i >= least; i--) {
-        if (memcmp(E->buf + i, open, (size_t)no) || (fence < 0 && E->L->html[i] != CUI__TK_COMMENT)) continue;
-        for (int j = i + no; j + nc <= E->len; j++) {
-            if (memcmp(E->buf + j, close, (size_t)nc)) continue;
+/* The comment of the text that [a, b) is in, marks and all; a mark that opens one again in it is text. */
+static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int *from, int *to) {
+    const char *s = E->buf;
+    const uint8_t *html = E->L->html;
+    for (int i = CUI_MIN(a, E->len - 4); i >= 0; i--) {
+        if (html[i] != CUI__TK_COMMENT || memcmp(s + i, "<!--", 4)) continue;
+        for (int j = i + 4; j + 3 <= E->len; j++) {
+            if (memcmp(s + j, "-->", 3)) continue;
             *from = i;
-            *to = j + nc;
-            for (int q = i - 1; q >= least && (q + nc > i || memcmp(E->buf + q, close, (size_t)nc)); q--)
-                if (!memcmp(E->buf + q, open, (size_t)no) && (fence >= 0 || E->L->html[q] == CUI__TK_COMMENT)) *from = q;
-            return *to >= b && (fence < 0 || E->L->lines[cui__mde_line_of(E->L, j)].fence == fence);
+            *to = j + 3;
+            for (int q = i - 1; q >= 0 && (q + 3 > i || memcmp(s + q, "-->", 3)); q--) if (html[q] == CUI__TK_COMMENT && !memcmp(s + q, "<!--", 4)) *from = q;
+            return *to >= b;
         }
         return false;
+    }
+    return false;
+}
+
+/* The same in the code below the fence, which is read from its start: what stands in a string, or in the attribute of a tag,
+ * begins no comment. */
+static bool cui__mde_code_comment(const cui__mde *E, int a, int b, int fence, const char *open, const char *close, int *from, int *to) {
+    const cui__mde_line *lines = E->L->lines;
+    const char *s = E->buf;
+    const bool markup = *open == '<';
+    int no = (int)strlen(open), nc = (int)strlen(close), last = fence;
+    while (last + 1 < E->L->nlines && lines[last + 1].fence == fence) last++;
+    const int end = lines[last].end;
+    char quote = 0;
+    bool tag = false;
+    for (int i = CUI_MIN(lines[fence].end + 1, end); i <= a && i < end; i++) {
+        char c = s[i];
+        if (c == '\n') {   /* go on behind the > marks */
+            const cui__mde_line *l = &lines[cui__mde_line_of(E->L, i + 1)];
+            i = l->start + l->m.quote_end - 1;
+            if (!markup) quote = 0;
+        } else if (quote) {
+            if (c == quote) quote = 0;
+            else if (c == '\\' && !markup && i + 1 < end && s[i + 1] != '\n') i++;
+        } else if (i + no <= end && !memcmp(s + i, open, (size_t)no)) {
+            int j = i + no;
+            while (j + nc <= end && memcmp(s + j, close, (size_t)nc)) j++;
+            if (j + nc > end) return false;
+            *from = i;
+            *to = j + nc;
+            if (*to >= b) return true;
+            i = *to - 1;
+        } else if (c == '"' || c == '\'') quote = !markup || tag ? c : 0;
+        else if (c == '<') tag = true;
+        else if (c == '>') tag = false;
     }
     return false;
 }
@@ -858,7 +892,7 @@ static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int fence, 
 /* Whether [a, b) is in a comment of the text, where styles and links are none. */
 static bool cui__mde_in_comment(const cui__mde *E, int a, int b) {
     int from, to;
-    return cui__mde_comment_around(E, a, b, -1, "<!--", "-->", &from, &to) && (a == b ? a > from && b < to : a > from || b < to);
+    return cui__mde_comment_around(E, a, b, &from, &to) && (a == b ? a > from && b < to : a > from || b < to);
 }
 
 /* ---- tables ---- */
@@ -1688,8 +1722,8 @@ static void cui__mde_comment(cui__mde *E) {
     while (b > a && cui__mde_space(E->buf[b - 1])) b--;
     int p0, p1;
     cui__mde_comment_trim(E, code, &p0, &p1);
-    if (cui__mde_comment_around(E, p0, p1, fence, open, close, &from, &to) ||
-        cui__mde_comment_around(E, a, b, fence, open, close, &from, &to)) { cui__mde_uncomment(E, from, to, no, nc); return; }
+    if (code ? cui__mde_code_comment(E, p0, p1, fence, open, close, &from, &to) || cui__mde_code_comment(E, a, b, fence, open, close, &from, &to)
+             : cui__mde_comment_around(E, p0, p1, &from, &to) || cui__mde_comment_around(E, a, b, &from, &to)) { cui__mde_uncomment(E, from, to, no, nc); return; }
     if (cui__mde_comment_part(E, code, &p0, &p1)) { cui__mde_comment_put(E, p0, p1, open, close); return; }
     if (!code) {   /* a block of code is in it as a whole */
         while (k0 > 0 && cui__mde_in_fence(E->L, k0)) k0--;
