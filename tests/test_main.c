@@ -18041,6 +18041,24 @@ static void test_markdown_html(void) {
     }
     CHECK_NEAR(end[0], end[1], 0.6f);
     CHECK(end[3] > end[2] + 10);
+    /* so is the text between two of them, or in a block */
+    static const struct { const char *text; bool mono; } inner[] = {
+        { "<b>%s</b>.", true }, { "a <b>x <i>y</i> *%s*</b>.", true }, { "<div>\n%s.", true }, { "x\n<div>\n%s.", true }, { "- <p>%s.", true }, { "# <b>%s</b>.", true },
+        { "<b>%s &amp; [%s](u)</b>.", true }, { "<b>%s.", false }, { "<b>x</b>%s.", false }, { "<div>\n\n%s.", false }, { "x <b>\n%s.", false }, { "`<b>`%s</b>.", false },
+        { "<details><summary>%s.</summary></details>", false }, { "<details open><summary></summary>%s.</details>", false },
+    };
+    for (int i = 0; i < (int)(sizeof inner / sizeof inner[0]); i++) {
+        for (int k = 0; k < 2; k++) {
+            char t[128];
+            const char *w = k ? "mmmm" : "iiii", *data[] = { t, NULL };
+            snprintf(t, sizeof t, inner[i].text, w, w);
+            run(ui, build_md_html, data, 2);
+            end[k] = last_text_x(ui);
+        }
+        bool same = fabsf(end[1] - end[0]) < 0.6f;
+        CHECK(same == inner[i].mono);
+        if (same != inner[i].mono) printf("    [%s] %g %g\n", inner[i].text, (double)end[0], (double)end[1]);
+    }
     cui_destroy(ui);
 }
 
@@ -18120,6 +18138,21 @@ static void test_markdown_editor_html(void) {
     CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n    |x").x - mde_caret_at(ui, &c, "- <div>\n  |x").x, 2 * ch, 0.6f);
     CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n  |x").x, mde_caret_at(ui, &c, "- y\n  |x").x, 0.1f);
     CHECK_NEAR(mde_caret_at(ui, &c, "> <b\n> |c>").x, mde_caret_at(ui, &c, "> y\n> |c").x, 0.1f);
+    /* and the text between two tags, or in a block */
+    static const char *const in[] = { "<b>%s</b>|", "a <b>x <i>y</i> *%s*</b>|", "<div>%s|", "x\n<div>\n%s|", "- <p>\n  %s|", "^ <b>%s</b>| ^\n^---^", "# <b>%s</b>|x", "<B>%s</b >|" };
+    static const char *const out[] = { "<b>%s|", "<b>x</b>%s|", "<b>%s<i></b>|", "<b>x</i>%s|", "x\n<b>\n%s|", "<div>\n\n%s|", "`<b>`%s</b>|", "<br>%s</b>|", "# <div>%s|", "<b>x</b> %s <b>y</b>|" };
+    for (int i = 0; i < (int)(sizeof in / sizeof in[0] + sizeof out / sizeof out[0]); i++) {
+        int n = (int)(sizeof in / sizeof in[0]);
+        bool mono = i < n || i == n + 2;   /* the <i> in there is open, but the <b> is not */
+        float x[2];
+        for (int k = 0; k < 2; k++) {
+            char t[128];
+            snprintf(t, sizeof t, i < n ? in[i] : out[i - n], k ? "mmmm" : "iiii");
+            x[k] = mde_caret_at(ui, &c, t).x;
+        }
+        CHECK(mono ? fabsf(x[1] - x[0]) < 0.1f : x[1] > x[0] + 10);
+        if (!(mono ? fabsf(x[1] - x[0]) < 0.1f : x[1] > x[0] + 10)) printf("    [%s] %g %g\n", i < n ? in[i] : out[i - n], (double)x[0], (double)x[1]);
+    }
     CHECK(mde_caret_at(ui, &c, "y <b>\n  |x").x < x0 + 1.5f * ch);   /* a paragraph */
     CHECK(mde_caret_at(ui, &c, "<mmmm|").x > mde_caret_at(ui, &c, "<iiii|").x + 10);   /* no tag yet */
     /* as it is typed, beside a paragraph that stays as it is */

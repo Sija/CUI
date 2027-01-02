@@ -1960,7 +1960,8 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * narrower than their columns). Comments, <!-- -->, are not shown.
  * <details> shows its <summary> and opens the markdown below it on a click; it
  * starts open with the attribute `open`, and the view keeps the state.
- * Other HTML tags show as written, in the font and the colors of code, and a block of
+ * Other HTML tags show as written, in the font and the colors of code, the text
+ * between two of them has that font too, and a block of
  * HTML keeps its lines. Everything else (reference links, footnotes, math) shows
  * as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
@@ -2087,7 +2088,8 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * part, fenced code is highlighted and a quote that begins with [!NOTE],
  * [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an alert in its color.
  * Front matter, YAML between two --- at the top, is highlighted too, and so are
- * HTML tags and comments in the text, which have the code font. The columns of
+ * HTML tags and comments in the text. These and the text that is in them have
+ * the code font, as in the view. The columns of
  * a table are in line, with lines for its | marks, and long texts wrap in their
  * cells. The marks stay, in a quieter color. Lines wrap, those of a list item or a quote under its
  * text. An edit that would not fit in the capacity is refused whole

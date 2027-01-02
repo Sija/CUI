@@ -1106,8 +1106,10 @@ enum { CUI__MD_STRONG = 1, CUI__MD_EM = 2, CUI__MD_STRIKE = 4, CUI__MD_CODE = 8,
 void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out);
 #define CUI__MD_PREFIX 64            /* beside these: the > marks in front of a paragraph's further lines */
 #define CUI__MD_IN_TAG 128           /* for a token kind: in a tag, but of no token, such as the space between two attributes */
-/* The token kind of each byte of the HTML tags and comments in the styled text [from, to); others stay as they are. */
-void cui__md_html(const char *s, const uint8_t *style, int from, int to, uint8_t *out);
+#define CUI__MD_IN_HTML 64           /* instead of one: text between a tag and the one that closes it, or in a block of HTML */
+/* The token kind of each byte of the HTML in the styled text [from, to), which is a block of HTML from `block` on (to: it
+ * has none); others stay as they are. */
+void cui__md_html(const char *s, const uint8_t *style, int from, int to, int block, uint8_t *out);
 /* Whether a line of n bytes begins a block of HTML, which keeps its lines; para: it goes on with a paragraph. */
 bool cui__md_html_begins(const char *s, int n, bool para);
 /* The same for one line [a, b) that is HTML; state is the lexer's, 1 in a comment. */
