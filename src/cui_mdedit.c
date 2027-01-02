@@ -1440,7 +1440,7 @@ static void cui__mde_open_line(cui__mde *E, bool above) {
     cui__mde_selected(E, &k0, &k1);
     int k = above ? k0 : k1;
     const cui__mde_line *l = &E->L->lines[k];
-    bool item = l->m.list && (above || !cui__mde_code(l)), count = item && l->m.ordered && !cui__mde_uncounted(E, k);
+    bool count = l->m.ordered && (above || !cui__mde_code(l)) && !cui__mde_uncounted(E, k);
     int at = above ? l->start : l->end;
     char *t = cui__frame_alloc(E->ui, (size_t)(l->end - l->start) + 32);
     int n = cui__mde_lead(E, l, l->end - l->start, !above, t + 1);
@@ -2160,9 +2160,10 @@ static void cui__mde_edit_keys(cui__mde *E) {
     if (cui__mde_shortcut(E, CUI_KEY_K, false)) cui__mde_link(E);
     if (cui__mde_shortcut(E, CUI_KEY_SLASH, E->shift && (E->mods & CUI_MOD_SUPER))) cui__mde_comment(E);   /* on many keyboards / is Shift+7, and macOS reports it as such */
     cui__mde_delete_keys(E);
-    for (int rep = ui->kpressed[CUI_KEY_ENTER]; rep > 0 && !(E->prim && (E->mods & CUI_MOD_ALT)); rep--) {
-        if (E->prim) { cui__mde_open_line(E, E->shift); ui->kpressed[CUI_KEY_ENTER] = 0; }
-        else if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);
+    int enters = ui->kpressed[CUI_KEY_ENTER];
+    if (cui__mde_shortcut(E, CUI_KEY_ENTER, E->shift)) while (enters-- > 0) cui__mde_open_line(E, E->shift);
+    for (; enters > 0 && !E->prim; enters--) {
+        if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);
         else cui__mde_newline(E);
     }
     int use = cui__mde_tab_use(E);
