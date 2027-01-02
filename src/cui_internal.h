@@ -1107,12 +1107,12 @@ typedef struct { int from, to, a, b; bool image; } cui__md_link_source;
 bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out);
 /* Whether a link or an address, other than an image, has a part in [a, b). */
 bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b);
-typedef enum { CUI__MDL_TEXT, CUI__MDL_BLANK, CUI__MDL_HEADING, CUI__MDL_UNDERLINE, CUI__MDL_RULE, CUI__MDL_FENCE, CUI__MDL_CODE, CUI__MDL_ALERT } cui__md_line_kind;
+typedef enum { CUI__MDL_TEXT, CUI__MDL_BLANK, CUI__MDL_HEADING, CUI__MDL_UNDERLINE, CUI__MDL_RULE, CUI__MDL_FENCE, CUI__MDL_CODE, CUI__MDL_ALERT, CUI__MDL_COMMENT } cui__md_line_kind;
 /* What one line is. The offsets are bytes from its start, and the columns count after its quote marks. */
 typedef struct {
     uint8_t kind, level, quote;      /* cui__md_line_kind; of a heading or its underline; depth of > marks */
     uint8_t alert;                   /* in a quote that is an alert: 1 [!NOTE], tip, important, warning, 5 caution */
-    bool starts;                     /* a text line that begins its paragraph */
+    bool starts;                     /* a text line that begins its paragraph, or the first of a comment */
     bool list, ordered, task, checked;
     bool indented;                   /* code by its indentation, not in a fence */
     char ch;                         /* list marker: - * + or . ) after a number */
@@ -1123,12 +1123,13 @@ typedef struct {
     int lang, lang_len;              /* language of an opening fence */
 } cui__md_source_line;
 typedef struct {
-    int quote, fence_len, fence_col; /* fence_col: the column of the text of the item that the fence is in */
+    int quote, fence_len, fence_col; /* fence_col: the column of the text of the item that the fence, or the comment, is in */
     int items[2], cols[2][16];       /* the list items that the text is in, from the outermost, and the columns of their text: outside of quotes, and in one */
     char fence;
     uint8_t alert;
-    bool para;
-} cui__md_scan;                      /* zero at the start of the text */
+    bool para, comment, unclosed;    /* in a paragraph, in a comment, and no comment ends any more */
+    const char *end;                 /* of the text */
+} cui__md_scan;                      /* zero at the start of the text, but for the end */
 void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out);
 /* Columns of the table that two lines begin, its header and the row of dashes, and their alignment (cui_text_align); 0: none. */
 #define CUI__MD_MAX_COLS 32
@@ -1155,6 +1156,7 @@ typedef struct {
     const char *const *consts;         /* more words colored as constants, or NULL */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;
+#define CUI__TK_COMMENT 5  /* TK_COMMENT of cui_code.c */
 #define CUI__TK_COUNT 10   /* token kinds; colors from cui__syntax_colors */
 cui__lang cui__lang_for(const char *lang);
 /* Whether s[i] begins a markup tag (<name, </name, <!name, <![, <?name) rather than a plain '<'. */

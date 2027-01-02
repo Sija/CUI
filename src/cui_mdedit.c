@@ -239,7 +239,7 @@ static bool cui__mde_scan_table(cui__mde_layout *L, int k, cui__md_scan *scan, c
     cui__mde_line *l = &L->lines[k], *p = l - 1;
     const char *s = L->text + l->start;
     int n = l->end - l->start, q = l->m.quote > 0;
-    if (k == 0 || l->front || p->front || l->m.quote != p->m.quote || l->m.kind == CUI__MDL_BLANK) return false;
+    if (k == 0 || l->front || p->front || l->m.quote != p->m.quote || l->m.kind == CUI__MDL_BLANK || l->m.kind == CUI__MDL_COMMENT) return false;
     bool text = l->m.kind == CUI__MDL_TEXT && !l->m.list;
     if (!p->table) {
         if (!text || l->m.starts || p->m.kind != CUI__MDL_TEXT || p->m.list) return false;
@@ -277,6 +277,7 @@ static void cui__mde_scan(cui_ctx *ui, cui__mde_layout *L) {
     L->nlines = n;
     cui__md_scan scan;
     memset(&scan, 0, sizeof scan);
+    scan.end = end;
     int at = 0, first = 0, fence = -1, lex = 0, front = cui__md_front_end(s, L->len);
     char lang[24] = "";
     for (int k = 0; k < n; k++) {
@@ -409,6 +410,13 @@ static int cui__mde_html_block(const cui__mde_layout *L, int i, int e, unsigned 
     return -1;
 }
 
+/* What each byte of one line of HTML is; state is the lexer's, 1 in a comment. */
+static void cui__mde_html_line(cui__mde_layout *L, int a, int b, int *state) {
+    cui__tok toks[256];
+    int nt = cui__tokenize_lang("html", L->text + a, b - a, state, toks, CUI_COUNTOF(toks));
+    for (int t = 0; t < nt; t++) memset(L->html + a + toks[t].start, toks[t].kind, (size_t)toks[t].len);
+}
+
 /* Finds the tags and comments in the styled text [from, to), and what each byte of them is. */
 static void cui__mde_html(cui__mde_layout *L, int from, int to) {
     const char *s = L->text;
@@ -423,9 +431,7 @@ static void cui__mde_html(cui__mde_layout *L, int from, int to) {
         for (int state = 0; i < end;) {   /* line by line, as the lexer wants it */
             int j = i;
             while (j < end && !(L->style[j] & CUI__MDE_PREFIX) && s[j] != '\n' && s[j] != '\r') j++;
-            cui__tok toks[256];
-            int nt = cui__tokenize_lang("html", s + i, j - i, &state, toks, CUI_COUNTOF(toks));
-            for (int t = 0; t < nt; t++) memset(L->html + i + toks[t].start, toks[t].kind, (size_t)toks[t].len);
+            cui__mde_html_line(L, i, j, &state);
             i = j < end ? j + 1 : j;
         }
     }
@@ -437,6 +443,11 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
     int a = l->start, e = L->lines[l->para_end].end;
     uint8_t *st = L->style;
     memset(st + a, CUI__MD_MARK, (size_t)(e - a));
+    if (l->m.kind == CUI__MDL_COMMENT) {
+        int state = !l->m.starts;
+        memset(st + a + l->m.content, 0, (size_t)(e - a - l->m.content));
+        cui__mde_html_line(L, a + l->m.content, e, &state);
+    }
     if (l->m.kind == CUI__MDL_CODE) memset(st + a + l->m.content, 0, (size_t)(e - a - l->m.content));
     if (l->m.kind == CUI__MDL_ALERT) memset(st + a + l->m.text + 2, CUI__MD_STRONG, strcspn(L->text + a + l->m.text + 2, "]"));
     int from, to;
@@ -464,7 +475,7 @@ static void cui__mde_style(cui_ctx *ui, cui__mde_layout *L, int k) {
 
 static bool cui__mde_same_line(const cui__mde_line *a, const cui__mde_line *b) {
     const cui__md_source_line *m = &a->m, *n = &b->m;
-    return a->end - a->start == b->end - b->start && a->table == b->table && m->kind == n->kind && m->level == n->level && m->quote == n->quote && m->content == n->content &&
+    return a->end - a->start == b->end - b->start && a->table == b->table && m->kind == n->kind && m->starts == n->starts && m->level == n->level && m->quote == n->quote && m->content == n->content &&
            m->text == n->text && m->text_end == n->text_end;
 }
 
@@ -505,7 +516,8 @@ static cui__mde_stop *cui__mde_add_stops(cui_ctx *ui, cui__mde_layout *L, int n)
 }
 
 /* Lays out the table whose header is line k: each row in one line, its cells in columns as wide as their longest
- * text needs, and the table as wide as the editor. One that does not fit in the width, or has too many columns, stays text that wraps. Returns the line after it. */
+ * text needs, and the table as wide as the editor. One that does not fit in the width, or has too many columns,
+ * stays text that wraps. Returns the line after it. */
 static int cui__mde_table(cui_ctx *ui, cui__mde_layout *L, const cui__mde_layout *old, int k) {
     cui__mde_line *head = &L->lines[k];
     int n = 2, nc = 0, was = head->was - 1;
@@ -1368,6 +1380,181 @@ static void cui__mde_indent(cui__mde *E, int use, bool out) {
     E->st->ed.last_edit = 0;
 }
 
+/* The column of the text of the item that line k is in, as far as its lines from column col on can be; 0: in none. */
+static int cui__mde_item_text(const cui__mde_layout *L, int k, int col) {
+    const cui__mde_line *lines = L->lines;
+    int item = lines[k].in_item ? k - 1 : -1;
+    while (item >= 0 && lines[item].in_item && (!lines[item].m.list || lines[item].m.quote || lines[item].m.content_col > col)) item--;
+    return item >= 0 && lines[item].in_item ? lines[item].m.content_col : 0;
+}
+
+/* Whether line k is code between two fences, or the fence at its end. */
+static bool cui__mde_in_fence(const cui__mde_layout *L, int k) {
+    const cui__mde_line *lines = L->lines;
+    int j = k;
+    if (lines[k].m.kind != CUI__MDL_FENCE) return lines[k].fence >= 0;
+    while (j > 0 && lines[j - 1].m.kind == CUI__MDL_FENCE) j--;   /* some in a row: every other one begins an empty block */
+    return ((k - j) & 1) != (j > 0 && lines[j - 1].fence >= 0);
+}
+
+/* ---- comments ---- */
+
+/* The marks of a comment in a language; close is NULL when it ends with the line. False: none are known. */
+static bool cui__mde_comment_marks(const char *lang, const char **open, const char **close) {
+    static const struct { const char *langs, *open, *close; } more[] = {   /* beyond the languages that are highlighted */
+        { " ruby rb crystal cr elixir ex exs perl pl r julia jl nim toml ini conf dockerfile makefile make cmake zsh fish console powershell ps1 graphql nix tcl awk ", "#", NULL },
+        { " java kotlin kt swift scala php csharp cs c# dart zig objc objective-c groovy jsonc json5 jsx tsx scss less glsl hlsl wgsl proto d v solidity ", "//", NULL },
+        { " lua haskell hs elm ada vhdl ", "--", NULL },
+        { " lisp clojure clj scheme racket elisp asm nasm ", ";", NULL },
+        { " tex latex erlang erl matlab prolog ", "%", NULL },
+        { " css ", "/*", "*/" },
+        { " markdown md svg vue svelte xhtml ", "<!--", "-->" },
+    };
+    cui__lang L = cui__lang_for(lang);
+    *open = L.line_comment;
+    *close = NULL;
+    if (L.markup) { *open = "<!--"; *close = "-->"; }
+    char word[32];
+    snprintf(word, sizeof word, " %s ", lang);
+    for (int k = 0; !*open && word[1] != ' ' && k < CUI_COUNTOF(more); k++) if (strstr(more[k].langs, word)) { *open = more[k].open; *close = more[k].close; }
+    return *open != NULL;
+}
+
+/* The next byte of line l that is not a space, from its start or behind the > marks; its end when there is none. */
+static int cui__mde_line_text(const cui__mde *E, const cui__mde_line *l, bool code) {
+    int i = l->start + (code ? l->m.quote_end : 0);
+    while (i < l->end && cui__mde_space(E->buf[i])) i++;
+    return i;
+}
+
+/* Puts a mark like // in front of the lines from k0 to k1, all at one column, or takes it away when each has one. */
+static void cui__mde_comment_lines(cui__mde *E, int k0, int k1, const char *mark) {
+    const cui__mde_line *lines = E->L->lines;
+    int len = (int)strlen(mark), col = INT_MAX;
+    bool on = true;
+    for (int k = k0; k <= k1; k++) {
+        int i = cui__mde_line_text(E, &lines[k], true);
+        if (i == lines[k].end && k0 < k1) continue;
+        col = CUI_MIN(col, i - lines[k].start - lines[k].m.quote_end);
+        on &= lines[k].end - i >= len && !memcmp(E->buf + i, mark, (size_t)len);
+    }
+    int a = lines[k0].start, b = lines[k1].end;
+    cui__mde_out w = cui__mde_out_new(E, b - a + (k1 - k0 + 1) * (len + 1));
+    for (int k = k0; k <= k1; k++) {
+        int i = cui__mde_line_text(E, &lines[k], true), from = lines[k].start;
+        if (i < lines[k].end || k0 == k1) {
+            int at = on ? i : from + lines[k].m.quote_end + col;
+            cui__mde_out_copy(&w, E->buf, from, at);
+            from = at;
+            if (on) {
+                from += len;
+                if (from < lines[k].end && E->buf[from] == ' ') from++;
+                cui__mde_out_skip(&w, at, from);
+            } else {
+                memcpy(w.t + w.n, mark, (size_t)len);
+                w.n += len;
+                cui__mde_out_fill(&w, ' ', 1);
+            }
+        }
+        cui__mde_out_copy(&w, E->buf, from, k < k1 ? lines[k + 1].start : b);
+    }
+    cui__mde_out_at(&w, b);
+    cui__mde_out_done(E, &w, a, b, 3);
+}
+
+/* The comment that [a, b) is in, marks and all. fence: that of the code to look in, -1 for the text. */
+static bool cui__mde_comment_around(const cui__mde *E, int a, int b, int fence, const char *open, const char *close, int *from, int *to) {
+    int no = (int)strlen(open), nc = (int)strlen(close), least = fence >= 0 ? E->L->lines[fence].end : 0;
+    for (int i = CUI_MIN(a, E->len - no); i >= least; i--) {
+        if (memcmp(E->buf + i, open, (size_t)no) || (fence < 0 && E->L->html[i] != CUI__TK_COMMENT)) continue;
+        for (int j = i + no; j + nc <= E->len; j++) {
+            if (memcmp(E->buf + j, close, (size_t)nc)) continue;
+            *from = i;
+            *to = j + nc;
+            return *to >= b && (fence < 0 || E->L->lines[cui__mde_line_of(E->L, j)].fence == fence);
+        }
+        return false;
+    }
+    return false;
+}
+
+/* Takes the marks of the comment [a, b) away, each with its space, or with its line when it has one to itself. */
+static void cui__mde_uncomment(cui__mde *E, int a, int b, int no, int nc) {
+    const char *s = E->buf;
+    int from = a + no, to = b - nc;
+    if (to > from && s[from] == ' ') from++;
+    else if (to > from && s[from] == '\r' && s[from + 1] == '\n') from += 2;
+    else if (to > from && s[from] == '\n') from++;
+    if (to > from && s[to - 1] == ' ') to--;
+    else if (to > from && s[to - 1] == '\n') to -= to - 1 > from && s[to - 2] == '\r' ? 2 : 1;
+    cui__mde_out w = cui__mde_out_new(E, b - a);
+    cui__mde_out_skip(&w, a, from);
+    cui__mde_out_copy(&w, s, from, to);
+    cui__mde_out_skip(&w, to, b + 1);
+    cui__mde_out_done(E, &w, a, b, 3);
+}
+
+/* Makes the selected lines a comment, or takes them out of the one they are in: in code with the marks of its language,
+ * elsewhere with those of HTML around all of them. */
+static void cui__mde_comment(cui__mde *E) {
+    const cui__mde_line *lines = E->L->lines;
+    const cui_edit_state *e = &E->st->ed;
+    int k0, k1;
+    cui__mde_selected(E, &k0, &k1);
+    if (!lines[k1].front) while (lines[k0].front) k0++;
+    while (k0 < k1 && (lines[k0].front ? lines[k0].m.kind == CUI__MDL_FENCE : cui__mde_line_text(E, &lines[k0], lines[k0].fence >= 0) == lines[k0].end)) k0++;
+    while (k0 < k1 && (lines[k1].front ? lines[k1].m.kind == CUI__MDL_FENCE : cui__mde_line_text(E, &lines[k1], lines[k1].fence >= 0) == lines[k1].end)) k1--;
+    bool code = true;
+    for (int k = k0; k <= k1; k++) code &= lines[k].m.kind == CUI__MDL_CODE && !lines[k].m.indented;
+    if (lines[k0].front && !code) return;
+    const char *open = "<!--", *close = "-->";
+    int fence = code ? lines[k0].fence : -1;
+    if (code) {
+        char lang[24];
+        cui__mde_lang(E->L, fence, lang);
+        if (!cui__mde_comment_marks(lang, &open, &close)) return;
+        if (!close) { cui__mde_comment_lines(E, k0, k1, open); return; }
+    }
+    int no = (int)strlen(open), nc = (int)strlen(close), from, to;
+    int a = cui__mde_line_text(E, &lines[k0], code), b = lines[k1].end;
+    while (b > a && cui__mde_space(E->buf[b - 1])) b--;
+    if (cui__mde_comment_around(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), fence, open, close, &from, &to) ||
+        cui__mde_comment_around(E, a, b, fence, open, close, &from, &to)) { cui__mde_uncomment(E, from, to, no, nc); return; }
+    if (!code) {   /* a block of code is in it as a whole */
+        while (k0 > 0 && cui__mde_in_fence(E->L, k0)) k0--;
+        int last = k1;
+        bool more = cui__mde_in_fence(E->L, k1) ? lines[k1].fence >= 0 : lines[k1].m.kind == CUI__MDL_FENCE;
+        while (more && k1 + 1 < E->L->nlines && cui__mde_in_fence(E->L, k1 + 1)) more = lines[++k1].fence >= 0;
+        if (k1 > last) b = lines[k1].end;
+    }
+    int col = INT_MAX, at = 0;
+    for (int k = k0; k <= k1; k++) {
+        int i = lines[k].start + (code ? lines[k].m.quote_end : 0), c = 0, end = cui__mde_line_text(E, &lines[k], code);
+        if (end == lines[k].end && k0 < k1) continue;
+        for (; i < end; i++) c = E->buf[i] == '\t' ? (c / 4 + 1) * 4 : c + 1;
+        col = CUI_MIN(col, c);
+    }
+    int item = code ? col : cui__mde_item_text(E->L, k0, col);
+    if (col > item + 3) col = item;   /* further in it would be code */
+    a = lines[k0].start + (code ? lines[k0].m.quote_end : 0);
+    for (; a < lines[k0].end && cui__mde_space(E->buf[a]); a++) {
+        at = E->buf[a] == '\t' ? (at / 4 + 1) * 4 : at + 1;
+        if (at > col) break;
+    }
+    b = CUI_MAX(a, b);
+    for (int i = a; i + nc <= b; i++) if (!memcmp(E->buf + i, close, (size_t)nc)) return;   /* it would end there */
+    cui__mde_out w = cui__mde_out_new(E, b - a + no + nc + 2);
+    memcpy(w.t, open, (size_t)no);
+    w.n = no;
+    cui__mde_out_fill(&w, ' ', 1);
+    cui__mde_out_copy(&w, E->buf, a, b);
+    cui__mde_out_at(&w, b);
+    cui__mde_out_fill(&w, ' ', 1);
+    memcpy(w.t + w.n, close, (size_t)nc);
+    w.n += nc;
+    cui__mde_out_done(E, &w, a, b, 3);
+}
+
 /* ---- headings, lists and quotes for whole lines, from the toolbar ---- */
 
 typedef enum { CUI__MDE_BULLETS, CUI__MDE_NUMBERS, CUI__MDE_TASKS } cui__mde_list_kind;
@@ -1378,7 +1565,7 @@ static bool cui__mde_is_item(const cui__md_source_line *m, cui__mde_list_kind wa
 
 /* Whether a command for text lines changes this one. Among others an empty line stays empty. */
 static bool cui__mde_takes(const cui__mde_line *l, bool alone) {
-    return !cui__mde_code(l) && l->m.kind != CUI__MDL_RULE && l->m.kind != CUI__MDL_ALERT && l->m.kind != CUI__MDL_UNDERLINE && (alone || l->m.kind != CUI__MDL_BLANK);
+    return !cui__mde_code(l) && l->m.kind != CUI__MDL_COMMENT && l->m.kind != CUI__MDL_RULE && l->m.kind != CUI__MDL_ALERT && l->m.kind != CUI__MDL_UNDERLINE && (alone || l->m.kind != CUI__MDL_BLANK);
 }
 
 /* Makes the selected lines headings of a level, or plain text again (0). */
@@ -1477,16 +1664,14 @@ static void cui__mde_quote(cui__mde *E) {
         if (lines[k].front) return;
         on &= lines[k].m.quote > 0 || (k0 != k1 && lines[k].m.kind == CUI__MDL_BLANK);
     }
-    bool in_code = lines[k0].fence >= 0 || (k0 > 0 && lines[k0].m.kind == CUI__MDL_FENCE && lines[k0 - 1].fence >= 0);
-    if (!on && in_code) return;   /* a > in code is code */
+    if (!on && cui__mde_in_fence(E->L, k0)) return;   /* a > in code is code */
     if (lines[k1].fence >= 0 || (k1 + 1 < E->L->nlines && lines[k1 + 1].fence == k1)) {   /* code comes along to its end */
         do k1++; while (k1 < E->L->nlines && lines[k1].fence >= 0);
         if (k1 == E->L->nlines || lines[k1].m.kind != CUI__MDL_FENCE) k1--;
     }
-    int col = lines[k0].in_item && !on ? INT_MAX : 0, item = k0 - 1;   /* in an item, the quote is under its text */
+    int col = lines[k0].in_item && !on ? INT_MAX : 0;   /* in an item, the quote is under its text */
     for (int k = k0; k <= k1; k++) if (lines[k].m.kind != CUI__MDL_BLANK) col = CUI_MIN(col, cui__mde_line_indent(E->L, &lines[k], 0));
-    while (item >= 0 && lines[item].in_item && (!lines[item].m.list || lines[item].m.quote || lines[item].m.content_col > col)) item--;
-    int under = item >= 0 && lines[item].in_item ? lines[item].m.content_col : 0;
+    int under = cui__mde_item_text(E->L, k0, col);
     if (col == INT_MAX || !under) col = 0;
     else if (col > under + 3) col = under;   /* further in it would be code */
     int a = lines[k0].start, b = lines[k1].end;
@@ -1737,6 +1922,7 @@ static void cui__mde_edit_keys(cui__mde *E) {
     if (cui__mde_shortcut(E, CUI_KEY_X, true)) cui__mde_toggle(E, CUI__MD_STRIKE, "~~");
     if (cui__mde_shortcut(E, CUI_KEY_E, false)) cui__mde_toggle(E, CUI__MD_CODE, "`");
     if (cui__mde_shortcut(E, CUI_KEY_K, false)) cui__mde_link(E);
+    if (cui__mde_shortcut(E, CUI_KEY_SLASH, false)) cui__mde_comment(E);
     cui__mde_delete_keys(E);
     for (int rep = ui->kpressed[CUI_KEY_ENTER]; rep > 0 && !E->prim; rep--) {
         if (E->shift) cui__mde_replace(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), "\n", 1, 3);
@@ -2078,7 +2264,7 @@ static void cui__mde_toolbar(cui__mde *E) {
     const cui_key_combo none = { 0, CUI_KEY_NONE };
     const cui__mde_line *l = &E->L->lines[cui__mde_line_of(E->L, e->cursor)];
     const cui__md_source_line m = l->m;   /* the line may go when a button edits the text */
-    bool ro = E->o->read_only, off = ro || (e->cursor == e->anchor && cui__mde_code(l));
+    bool ro = E->o->read_only, off = ro || (e->cursor == e->anchor && (cui__mde_code(l) || l->m.kind == CUI__MDL_COMMENT));
     uint8_t on = cui__mde_styles_on(E);
     cui__md_link_source link;
     bool in_link = (on & CUI__MD_LINK) && cui__mde_link_around(E, &link);

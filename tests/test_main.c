@@ -15810,6 +15810,19 @@ static void test_markdown_alerts(void) {
     CHECK(md_find_link(ui, &m, r.y + r.h - line / 2, &at));
     CHECK_NEAR(md_height(ui, &m, "> [!NOTE]\ntext"), md_height(ui, &m, "> [!NOTE]\n\ntext"), 0.5f);
 
+    /* comments are not shown */
+    static const char *const comments[][2] = {
+        { "a\n\n<!-- b -->\n\nc", "a\n\nc" }, { "a\n<!-- b -->\nc", "a\n\nc" }, { "<!-- # b\n\n- c\n\n```\nd\n``` -->\na", "a" },
+        { "<!-- b\n--> a", "a" }, { "- a\n  <!-- b\n  c -->\n- d", "- a\n- d" }, { "> a\n> <!-- b -->", "> a" },
+        { "a\n\n<!-- b", "a\n\n\\<!-- b" },   /* not closed: text */
+    };
+    for (int k = 0; k < (int)(sizeof comments / sizeof comments[0]); k++)
+        CHECK_NEAR(md_height(ui, &m, comments[k][0]), md_height(ui, &m, comments[k][1]), 0.5f);
+    md_height(ui, &m, "a <!-- b --> c");
+    int shown = text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND));
+    md_height(ui, &m, "a c");
+    CHECK(shown == text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND)) && shown > 0);
+
     /* front matter is a block of YAML: as tall as one in a fence */
     float code = md_height(ui, &m, "```yaml\na: 1\nb: 2\n```\n\ntext");
     CHECK_NEAR(md_height(ui, &m, "---\na: 1\nb: 2\n---\n\ntext"), code, 0.5f);
@@ -17668,7 +17681,9 @@ static void test_markdown_editor_html(void) {
         { "<b", { 0, 0, 0, 2 } },                        /* not closed */
         { "<a b=\"c>d", { 0, 0, 0, 8 } },
         { "<!-- x <b>", { 1, 0, 0, 5 } },
-        { "<!-- x\n\n-->", { 0, 0, 0, 8 } },
+        { "<!-- x\n\n-->", { 0, 0, 0, 0 } },
+        { "<!-- # x\n\n<b>\n\ny -->\nz", { 0, 0, 0, 1 } },
+        { "a <!-- x\n\n-->", { 0, 0, 0, 9 } },         /* only from the start of a line */
         { "</b c>", { 0, 0, 0, 5 } },                    /* not by the rules */
         { "<b/ >", { 0, 0, 0, 4 } },
         { "<a 'b'>", { 0, 0, 0, 6 } },
@@ -17787,6 +17802,67 @@ static void test_markdown_editor_tables(void) {
     key(ui, build_mde, &c, CUI_KEY_UP, 0);
     key(ui, build_mde, &c, CUI_KEY_UP, 0);
     CHECK(mde_is(&c, "^ a ^ |b ^\n^-^-^\n^ ccccc ^ d ^"));
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_comments(void) {
+    printf("markdown editor: comments\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+#define TOGGLE CUI_KEY_SLASH, CUI_MOD_PRIMARY
+    static const mde_case pairs[] = {   /* back again with the second press */
+        { "a\nb|c\nd", TOGGLE, "a\n<!-- b|c -->\nd" },
+        { "a{b\n\nc}d\ne", TOGGLE, "<!-- a{b\n\nc}d -->\ne" },
+        { "{a\nb\n}c", TOGGLE, "<!-- {a\nb -->\n}c" },
+        { "|", TOGGLE, "<!-- | -->" },
+        { "- a\n- b|\n- c", TOGGLE, "- a\n<!-- - b| -->\n- c" },
+        { "- a\n  - b|\n", TOGGLE, "- a\n  <!-- - b| -->\n" },
+        { "- a\n  - {b\n- c}", TOGGLE, "- a\n<!--   - {b\n- c} -->" },   /* at the column of the outermost */
+        { "> a|\n> b", TOGGLE, "<!-- > a| -->\n> b" },
+        { "    a|", TOGGLE, "<!--     a| -->" },                       /* further in it would be code */
+        { "\ta|", TOGGLE, "<!-- \ta| -->" },
+        { "# a|  ", TOGGLE, "<!-- # a| -->  " },
+        { "a|\r\nb", TOGGLE, "<!-- a| -->\r\nb" },
+        { "{a\n```c\nb}\nd\n```\ne", TOGGLE, "<!-- {a\n```c\nb}\nd\n``` -->\ne" },   /* a block of code as a whole */
+        { "```c\na|\n```", TOGGLE, "```c\n// a|\n```" },
+        { "```c\n  {a\n\n    b}\n```", TOGGLE, "```c\n  // {a\n\n  //   b}\n```" },
+        { "```crystal\na|\n```", TOGGLE, "```crystal\n# a|\n```" },
+        { "```SQL\na|\n```", TOGGLE, "```SQL\n-- a|\n```" },
+        { "```css\n{a\nb}\n```", TOGGLE, "```css\n/* {a\nb} */\n```" },
+        { "```html\n  <b>|\n```", TOGGLE, "```html\n  <!-- <b>| -->\n```" },
+        { "> ```sh\n> a|\n> ```", TOGGLE, "> ```sh\n> # a|\n> ```" },
+        { "---\na: b|\n---", TOGGLE, "---\n# a: b|\n---" },
+    };
+    for (int i = 0; i < (int)(sizeof pairs / sizeof pairs[0]); i++) {
+        mde_case back = { pairs[i].after, TOGGLE, pairs[i].before };
+        mde_cases(ui, &c, &pairs[i], 1);
+        mde_cases(ui, &c, &back, 1);
+    }
+    static const mde_case once[] = {
+        { "a <!-- b| --> c", TOGGLE, "a b| c" },                       /* the comment that the caret is in, */
+        { "<!-- a\n\nb|\n\nc -->", TOGGLE, "a\n\nb|\n\nc" },           /* however long */
+        { "<!--\na|\n-->\nb", TOGGLE, "a|\nb" },
+        { "<!--a|-->", TOGGLE, "a|" },
+        { "a| <!-- b -->", TOGGLE, "a| <!-- b -->" },                  /* would end at the first --> */
+        { "```c\n//a|\n```", TOGGLE, "```c\na|\n```" },
+        { "```c\n{// a\nb}\n```", TOGGLE, "```c\n// {// a\n// b}\n```" },   /* not all of them are one */
+        { "```json\na|\n```", TOGGLE, "```json\na|\n```" },            /* has none */
+        { "```\na|\n```", TOGGLE, "```\na|\n```" },
+        { "--|-\na: b\n---", TOGGLE, "--|-\na: b\n---" },
+    };
+    mde_cases(ui, &c, once, (int)(sizeof once / sizeof once[0]));
+#undef TOGGLE
+    c.ro = true;
+    snprintf(c.buf, sizeof c.buf, "a");
+    key(ui, build_mde, &c, CUI_KEY_SLASH, CUI_MOD_PRIMARY);
+    CHECK(!strcmp(c.buf, "a"));
+    c.ro = false;
+    /* what is in a comment of several paragraphs is no heading, item or code */
+    snprintf(c.buf, sizeof c.buf, "<!-- # a\n\n- b **c**\n\n```c\nint x;\n```\n\n<b> -->\n\nplain");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND)) == 5 * 4);
     cui_destroy(ui);
 }
 
@@ -22913,6 +22989,7 @@ int main(void) {
     test_markdown_editor_toolbar();
     test_markdown_editor_html();
     test_markdown_editor_tables();
+    test_markdown_editor_comments();
     test_markdown_editor_stress();
     test_code_editor_indented_text();
     test_rich_editor();

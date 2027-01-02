@@ -146,6 +146,14 @@ static int md_br_tag(const char *s, int n, int i) {
     return j < n && s[j] == '>' ? j + 1 : -1;
 }
 
+static int md_indent_bytes(md_line L) { int b; md_indent(L, &b); return b; }
+static bool md_comment_mark(const char *s, int n) { return n >= 4 && !memcmp(s, "<!--", 4); }
+/* Where the next comment ends at or after i, behind its -->; -1: it does not. */
+static int md_comment_end(const char *s, int n, int i) {
+    for (; i + 3 <= n; i++) if (s[i] == '-' && s[i + 1] == '-' && s[i + 2] == '>') return i + 3;
+    return -1;
+}
+
 /* bare https://, http:// and www. links: end of the URL, or i */
 static int md_bare_url(const char *s, int n, int i, bool *www) {
     int pre = 0;
@@ -176,8 +184,9 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
 }
 
 /* Parses inline markdown into styled runs. tail: the text is still arriving
- * and this is its end, so unclosed markers render as if closed. */
-static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
+ * and this is its end, so unclosed markers render as if closed. source: for the
+ * editor, which shows comments too. */
+static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, bool source) {
     md_inline out;
     memset(&out, 0, sizeof out);
     if (n <= 0) return out;
@@ -195,6 +204,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
     int stack[32], nb = 0;            /* open [ and ![ tokens */
     int no_tick[MD_MAX_TICKS + 1];    /* no closing run of this length at or after */
     for (int k = 0; k <= MD_MAX_TICKS; k++) no_tick[k] = n + 1;
+    bool no_comment = source;
     int i = 0, ts = 0;
 #define MD_FLUSH() do { if (i > ts) md_add(&T, TK_TXT, s + ts, i - ts); } while (0)
     while (i < n) {
@@ -299,7 +309,20 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
             continue;
         }
         if (c == '<') {
-            int e = md_br_tag(s, n, i);
+            int e;
+            if (!no_comment && md_comment_mark(s + i, n - i)) {
+                e = md_comment_end(s, n, i + 2);
+                if (e > 0 || tail) {
+                    MD_FLUSH();
+                    bool gap = i == 0 || md_ws((unsigned char)s[i - 1]);
+                    i = e > 0 ? e : n;
+                    while (gap && i < n && md_sp(s[i])) i++;   /* one of the spaces around it is enough */
+                    ts = i;
+                    continue;
+                }
+                no_comment = true;
+            }
+            e = md_br_tag(s, n, i);
             if (e > 0) { MD_FLUSH(); md_add(&T, TK_BR, s + i, 0); i = e; ts = i; continue; }
             e = md_autolink(s, n, i);
             if (e > 0 && nl < link_cap) {
@@ -751,7 +774,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
 }
 
 static float md_inline_block(md_ctx *c, const char *s, int n, const md_font *f, cui_color fg, bool tail, float W) {
-    md_inline in = md_parse_inline(c->ui, s, n, tail);
+    md_inline in = md_parse_inline(c->ui, s, n, tail, false);
     return md_inline_emit(c, &in, f, fg, CUI_TEXT_LEFT, W);
 }
 
@@ -912,6 +935,13 @@ static bool md_fence_close(md_line L, char ch, int flen) {
     return k >= flen && md_blank(md_skip(T, k));
 }
 
+/* Whether T begins a comment that is a block: it has its lines for itself. */
+static bool md_comment_open(md_line T) {
+    if (!md_comment_mark(T.s, T.len)) return false;
+    int e = md_comment_end(T.s, T.len, 2);
+    return e < 0 || md_blank(md_skip(T, e));
+}
+
 /* Does line L start a block that ends a paragraph? */
 static bool md_interrupts(md_line L) {
     int b;
@@ -919,7 +949,7 @@ static bool md_interrupts(md_line L) {
     md_line T = md_skip(L, b), I;
     char ch;
     int k;
-    if (md_fence(T, &ch, &k, &I) || md_atx(T, &k, &I) || T.s[0] == '>' || md_hrule(T)) return true;
+    if (md_fence(T, &ch, &k, &I) || md_atx(T, &k, &I) || T.s[0] == '>' || md_hrule(T) || md_comment_open(T)) return true;
     md_marker m;
     if (md_list_marker(T, &m)) return !md_blank(md_skip(T, m.w)) && (!m.ordered || m.num == 1);
     return false;
@@ -932,7 +962,7 @@ static bool md_interrupts(md_line L) {
 void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out) {
     if (n <= 0) return;
     memset(out, CUI__MD_MARK, (size_t)n);
-    md_inline in = md_parse_inline(ui, s, n, false);
+    md_inline in = md_parse_inline(ui, s, n, false, true);
     for (int k = 0; k < in.nruns; k++) {
         const md_run *R = &in.runs[k];
         if (R->style & MS_BREAK) continue;
@@ -956,7 +986,7 @@ void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out) {
 
 const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at) {
     if (at < 0 || at >= n) return NULL;
-    md_inline in = md_parse_inline(ui, s, n, false);
+    md_inline in = md_parse_inline(ui, s, n, false, true);
     const md_link *best = NULL;
     for (int k = 0; k < in.nlinks; k++) {
         const md_link *l = &in.links[k];
@@ -968,7 +998,7 @@ const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at) {
 bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out) {
     memset(out, 0, sizeof *out);
     if (a < 0 || b > n) return false;
-    md_inline in = md_parse_inline(ui, s, n, false);
+    md_inline in = md_parse_inline(ui, s, n, false, true);
     const md_link *best = NULL;
     for (int k = 0; k < in.nlinks; k++) {
         const md_link *l = &in.links[k];
@@ -986,7 +1016,7 @@ bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md
 }
 
 bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b) {
-    md_inline in = md_parse_inline(ui, s, n, false);
+    md_inline in = md_parse_inline(ui, s, n, false, true);
     for (int k = 0; k < in.nlinks; k++) if (*in.links[k].from != '!' && in.links[k].from < s + b && in.links[k].to > s + a) return true;
     return false;
 }
@@ -1078,24 +1108,31 @@ int cui__md_front_end(const char *text, int len) {
     return 0;
 }
 
+/* Whether a comment that is open at s ends before the text does. */
+static bool md_scan_closes(cui__md_scan *st, const char *s) {
+    if (!st->unclosed && st->end && md_comment_end(s, (int)(st->end - s), 0) < 0) st->unclosed = true;
+    return st->end && !st->unclosed;
+}
+
 void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out) {
     memset(out, 0, sizeof *out);
     md_line L = { s, n, 0 }, T;
     int depth, b, outer = st->items[0] ? st->cols[0][st->items[0] - 1] : 0;   /* a quote in an item is indented by it */
-    if (st->fence) {
+    if (st->fence || st->comment) {
         T = md_quotes(L, st->quote, 4 + outer, &depth);
         if (depth == st->quote && (md_blank(T) || md_indent(T, NULL) >= st->fence_col)) {
-            bool close = md_fence_close(md_strip_cols(T, st->fence_col), st->fence, st->fence_len);
-            out->kind = close ? CUI__MDL_FENCE : CUI__MDL_CODE;
+            bool close = st->comment ? md_comment_end(T.s, T.len, 0) >= 0 : md_fence_close(md_strip_cols(T, st->fence_col), st->fence, st->fence_len);
+            out->kind = st->comment ? CUI__MDL_COMMENT : close ? CUI__MDL_FENCE : CUI__MDL_CODE;
             out->quote = (uint8_t)depth;
             out->quote_end = out->content = out->text = T.off;
             out->text_end = n;
             out->indent = md_indent(T, NULL);
             out->alert = st->alert;
-            if (close) st->fence = 0;
+            if (close) { st->fence = 0; st->comment = false; }
             return;
         }
-        st->fence = 0;   /* the quote or the item it was in ended */
+        st->fence = 0;
+        st->comment = false;   /* the quote or the item it was in ended */
     }
     T = md_quotes(L, MD_MAX_DEPTH, 4 + outer, &depth);
     md_marker m;
@@ -1150,6 +1187,12 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
         out->kind = CUI__MDL_FENCE;
         out->lang = C.off; out->lang_len = C.len;
         st->fence = ch; st->fence_len = len; st->fence_col = out->list ? out->content_col : in ? st->cols[q][in - 1] : 0;
+        st->para = false;
+    } else if (rel < 4 && md_comment_open(T) && ((len = md_comment_end(T.s, T.len, 2)) >= 0 || md_scan_closes(st, s + n))) {
+        out->kind = CUI__MDL_COMMENT;
+        out->starts = true;
+        st->comment = len < 0;
+        st->fence_col = out->list ? out->content_col : in ? st->cols[q][in - 1] : 0;
         st->para = false;
     } else {
         out->kind = CUI__MDL_TEXT;
@@ -1442,7 +1485,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     if (ncols > MD_MAX_COLS) ncols = MD_MAX_COLS;
     bool has_delim = i + 1 < n && md_delim_row(L[i + 1], (uint8_t[MD_MAX_COLS]){ 0 }, MD_MAX_COLS, md_open_line(c, L[i + 1])) > 0;
     int j = i + (has_delim ? 2 : 1);
-    while (j < n && !md_blank(L[j]) && md_has(L[j], '|')) j++;
+    while (j < n && !md_blank(L[j]) && md_has(L[j], '|') && !md_comment_open(md_skip(L[j], md_indent_bytes(L[j])))) j++;
     int nrows = j - i - (has_delim ? 2 : 1);
     md_font f = md_body(c);
     md_font hf = md_make_font(c, c->ui->theme.text_sm * c->body / c->ui->theme.text_body, CUI_FONT_MEDIUM, CUI_FONT_MEDIUM, 1.3f);
@@ -1457,7 +1500,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         bool tail = r == nrows && md_tail(c, R);
         for (int k = 0; k < rowc[r]; k++) {
             md_inline *in = &cells[r * ncols + k];
-            *in = md_parse_inline(ui, raw[k].s, raw[k].len, tail && k == rowc[r] - 1);
+            *in = md_parse_inline(ui, raw[k].s, raw[k].len, tail && k == rowc[r] - 1, false);
             float w = md_runs_width(ui, in, r == 0 ? &hf : &f);
             if (r == 0) { floor_w[k] = w + 16; colw[k] = w + 16; }
             else colw[k] = CUI_MAX(colw[k], w + 16);
@@ -1523,6 +1566,19 @@ static int md_front(md_ctx *c, const md_line *L, int n, float *nat) {
     return k;
 }
 
+/* The line behind the comment that line i begins, and in *rest what follows the comment on its last line;
+ * 0 when it does not end. One that is still arriving is not shown either. */
+static int md_comment(const md_ctx *c, const md_line *L, int n, int i, md_line *rest) {
+    for (int j = i; j < n; j++) {
+        int e = md_comment_end(L[j].s, L[j].len, j == i ? md_indent_bytes(L[j]) + 2 : 0);
+        if (e < 0) continue;
+        *rest = md_skip(L[j], e);
+        return j + 1;
+    }
+    *rest = (md_line){ "", 0, 0 };
+    return c->streaming ? n : 0;
+}
+
 static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     cui_ctx *ui = c->ui;
     float best = 0;
@@ -1533,7 +1589,8 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         if (k) best = md_paragraph(c, b, keep, k);
         return best;
     }
-    int i = b->depth == 0 ? md_front(c, L, n, &best) : 0, prev = i > 0 ? BK_CODE : BK_NONE;
+    int i = b->depth == 0 ? md_front(c, L, n, &best) : 0, prev = i > 0 ? BK_CODE : BK_NONE, next;
+    bool unclosed = false;   /* no comment ends from here on */
     while (i < n) {
         md_line Li = L[i];
         if (md_blank(Li)) { i++; continue; }
@@ -1578,6 +1635,13 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             md_space(c, md_gap_before(c, b, prev, BK_LIST, 0));
             i = md_list(c, b, L, n, i, &w);
             prev = BK_LIST;
+        } else if (!unclosed && md_comment_open(T) && !(unclosed = (next = md_comment(c, L, n, i, &content)) == 0)) {
+            if (!md_blank(content)) {
+                md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
+                w = md_paragraph(c, b, &content, 1);
+                prev = BK_PARA;
+            }
+            i = next;
         } else if ((level = md_table_at(c, L, n, i, align)) > 0) {
             md_space(c, md_gap_before(c, b, prev, BK_TABLE, 0));
             i = md_table(c, b, L, n, i, level, align, &w);
