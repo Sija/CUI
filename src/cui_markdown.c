@@ -657,8 +657,9 @@ static void md_split_html(cui_ctx *ui, md_inline *in, const char *s, int n, int 
     for (int k = 0; k < in->nruns; k++) {
         md_run R = in->runs[k];
         const uint8_t *h = html + ((R.src ? R.src : R.p) - s);
-        if (R.style & MS_BREAK) { runs[nr++] = R; continue; }
-        if (R.src || (R.style & MS_CODE)) {
+        if ((R.style & MS_BREAK) || R.src || (R.style & MS_CODE)) {
+            if (h[0] == MD_HIDE) { key += nr > 0 && runs[nr - 1].key == key; continue; }
+            if (R.style & MS_BREAK) { runs[nr++] = R; continue; }
             if (R.src || (h[0] & MD_KEY)) md_run_html(&R, h[0], key);
             runs[nr++] = R;
             continue;

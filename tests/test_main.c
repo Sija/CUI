@@ -17789,6 +17789,7 @@ static void test_markdown_keys(void) {
         { "<div>\n<kbd>a</kbd>\n</div>", 1, 12 }, { "- <kbd>a b</kbd>", 1, 2 }, { "<details><summary><kbd>a</kbd></summary></details>", 1, 1 },
         { "<kbd>a", 0, 6 }, { "a</kbd>", 0, 7 }, { "`<kbd>a</kbd>`", 0, 12 }, { "\\<kbd>a</kbd>", 0, 12 }, { "<kbdx>a</kbdx>", 0, 14 },
         { "<kbd>a<!-- </kbd> -->", 0, 6 },
+        { "<kbd title=\"a&amp;b\">K</kbd>", 1, 1 }, { "<kbd title=\"a`q`b\">K</kbd>", 1, 1 }, { "<kbd  \n title='x'>K</kbd>", 1, 1 },   /* nothing of a hidden tag shows */
         { "x <k", 0, 1, true }, { "x <kbd", 0, 1, true }, { "x <kbd>a", 1, 2, true }, { "x <kbd>a</kb", 1, 2, true }, { "x <kbd><kbd>a", 1, 2, true },
     };
     for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
@@ -17815,17 +17816,18 @@ static void test_markdown_keys_elsewhere(void) {
         cui_destroy(ui);
     }
     CHECK(n[0] == n[1] && n[0] == 5);
-    cui_color edge[2];
+    cui_color edge[2] = { { 0 } };
+    bool found[2] = { false };
     static const char *const keys[] = { "<kbd>a</kbd>", "[<kbd>a</kbd>](u)" };
     for (int i = 0; i < 2; i++) {
         cui_ctx *ui = new_ctx();
         md_details_test t = { keys[i] };
         run(ui, build_md_details, &t, 3);
         const cui_draw_data *dd = cui_get_draw_data(ui);
-        for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0) edge[i] = dd->vertices[q].border_color;
+        for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0) { edge[i] = dd->vertices[q].border_color; found[i] = true; }
         cui_destroy(ui);
     }
-    CHECK(memcmp(&edge[0], &edge[1], sizeof edge[0]) != 0);
+    CHECK(found[0] && found[1] && memcmp(&edge[0], &edge[1], sizeof edge[0]) != 0);
 }
 /* A URL in a tag ends at its quote or bracket. */
 static void test_markdown_tag_links(void) {
