@@ -17777,6 +17777,24 @@ static void test_markdown_lazy_lines(void) {
         cui_destroy(ui);
     }
 }
+/* title="..." behind the language of a fence is the title of its code block, which shows the language in a badge then. */
+static void test_markdown_code_titles(void) {
+    static const struct { const char *fence, *head; } cases[] = {
+        { "```c title=\"a b.c\"", "ab.cc" }, { "```c title='a.c' x", "a.cc" }, { "```c {1,2} a=\" title='x'\" title=a.c", "a.cc" }, { "~~~ title=\"a.c\"", "a.ctext" }, { "```title=\"a.c\"", "a.ctext" },
+        { "```c title=\"\"", "c" }, { "```c title=", "c" }, { "```c title=\"a", "c" }, { "```c subtitle=\"a\"", "c" }, { "```c", "c" }, { "```", "text" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        char text[128];
+        snprintf(text, sizeof text, "%s\nxyz\n%.3s\nafter", cases[i].fence, cases[i].fence);
+        md_details_test t = { text };
+        run(ui, build_md_details, &t, 3);
+        int want = (int)strlen(cases[i].head) + 2 + 3 + 5;   /* with two icons, the code and what is below it */
+        CHECK(glyphs(ui) == want);
+        if (glyphs(ui) != want) printf("    [%s]: %d, not %d\n", cases[i].fence, glyphs(ui), want);
+        cui_destroy(ui);
+    }
+}
 /* The focus ring goes around a link as a whole, one in each of its lines. */
 static void test_markdown_link_ring(void) {
     static const struct { const char *text; int rings; } cases[] = {
@@ -23671,6 +23689,7 @@ int main(void) {
     test_markdown_scroll();
     test_markdown_tag_links();
     test_markdown_lazy_lines();
+    test_markdown_code_titles();
     test_markdown_link_ring();
     test_markdown_keys();
     test_markdown_keys_elsewhere();

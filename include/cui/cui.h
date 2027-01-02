@@ -1954,8 +1954,8 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * task items (- [ ] and - [x]), block quotes, alerts (a quote that begins with
  * [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] on a line of its
  * own), front matter (YAML between --- and --- at the top, drawn as code),
- * fenced code blocks (``` or ~~~ with a language, drawn by cui_code_block with
- * its highlighter), indented code, horizontal rules (--- *** ___) and pipe
+ * fenced code blocks (``` or ~~~ with a language and a title="main.c", drawn by
+ * cui_code_block with its highlighter), indented code, horizontal rules (--- *** ___) and pipe
  * tables with an alignment row (drawn with cui_table, scrolling sideways when
  * narrower than their columns). Comments, <!-- -->, are not shown.
  * <details> shows its <summary> and opens the markdown below it on a click; it

@@ -1282,7 +1282,7 @@ static void md_lower(char *d, const char *s, int n) {
     d[n] = 0;
 }
 
-static float md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) {
+static float md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang, md_line title) {
     cui_ctx *ui = c->ui;
     int total = n + 1;
     for (int k = 0; k < n; k++) total += L[k].len;
@@ -1303,6 +1303,7 @@ static float md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang
     cui_code_opts co;
     memset(&co, 0, sizeof co);
     co.lang = lg;
+    if (title.len > 0) co.title = cui__frame_strdup(ui, title.s, title.len);
     co.size = c->body;
     cui_code_block_ex(ui, cui__frame_printf(ui, "code%d", c->code_seq++), buf, &co);
     return c->fit ? widest + 42 : 0;
@@ -1361,6 +1362,26 @@ static bool md_atx(md_line T, int *level, md_line *content) {
     return true;
 }
 
+/* Whether title= stands at i. */
+static bool md_title_attr(md_line I, int i) { return I.len - i > 6 && !memcmp(I.s + i, "title=", 6); }
+
+/* The title="..." on the line of a fence, in quotes of either kind or without them when it is one word; empty when there is none. */
+static md_line md_fence_title(md_line T) {
+    const md_html H = { T.s, NULL, NULL };
+    int i = 0, e;
+    while (i < T.len && T.s[i] == T.s[0]) i++;
+    for (i = md_html_gap(&H, i, T.len); i < T.len; i = md_html_gap(&H, i, T.len)) {
+        if (md_title_attr(T, i) && (e = md_html_value(&H, i + 6, T.len)) >= 0) {
+            bool quoted = T.s[i + 6] == '"' || T.s[i + 6] == '\'';
+            T.len = e - quoted;
+            return md_trim(md_skip(T, i + 6 + quoted));
+        }
+        for (; i < T.len && !md_sp(T.s[i]); i++)   /* another word, which can have a value in quotes */
+            if (T.s[i] == '=' && (e = md_html_value(&H, i + 1, T.len)) >= 0) i = e - 1;
+    }
+    return md_skip(T, T.len);
+}
+
 static bool md_fence(md_line T, char *ch, int *flen, md_line *info) {
     if (T.len < 3 || (T.s[0] != '`' && T.s[0] != '~')) return false;
     int k = 0;
@@ -1370,7 +1391,7 @@ static bool md_fence(md_line T, char *ch, int *flen, md_line *info) {
     if (T.s[0] == '`' && md_has(I, '`')) return false;
     int w = 0;
     while (w < I.len && !md_sp(I.s[w])) w++;
-    I.len = w;
+    I.len = md_title_attr(I, 0) ? 0 : w;
     *ch = T.s[0]; *flen = k; *info = I;
     return true;
 }
@@ -2178,7 +2199,7 @@ static int md_front(md_ctx *c, const md_line *L, int n, float *nat) {
         if (md_has(L[1], ':')) end = c->len + 1;
     }
     while (k < n && L[k].off < end) k++;
-    if (k > 0) *nat = md_code(c, L + 1, end > c->len ? k - 1 : k - 2, 0, (md_line){ "yaml", 4, 0 });
+    if (k > 0) *nat = md_code(c, L + 1, end > c->len ? k - 1 : k - 2, 0, (md_line){ "yaml", 4, 0 }, (md_line){ "", 0, 0 });
     return k;
 }
 
@@ -2421,14 +2442,14 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             while (j < n && (md_blank(L[j]) || md_indent(L[j], NULL) >= 4)) { if (!md_blank(L[j])) last = j; j++; }
             md_space(c, md_gap_before(c, b, prev, BK_CODE, 0));
             md_line none = { "", 0, 0 };
-            w = md_code(c, L + i, last - i + 1, 4, none);
+            w = md_code(c, L + i, last - i + 1, 4, none, none);
             prev = BK_CODE;
             i = last + 1;
         } else if (md_fence(T, &fch, &flen, &info)) {
             int j = i + 1;
             while (j < n && !md_fence_close(L[j], fch, flen)) j++;
             md_space(c, md_gap_before(c, b, prev, BK_CODE, 0));
-            w = md_code(c, L + i + 1, j - i - 1, ind, info);
+            w = md_code(c, L + i + 1, j - i - 1, ind, info, md_fence_title(T));
             prev = BK_CODE;
             i = j < n ? j + 1 : n;
         } else if (md_atx(T, &level, &content)) {

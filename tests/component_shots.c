@@ -1821,7 +1821,7 @@ static char md_notes[2048] =
     "> [!WARNING]\n"
     "> A workspace that has been migrated **cannot be opened** in 2.3 again.\n"
     "\n"
-    "```c\n"
+    "```c title=\"sync.c\"\n"
     "int sync_flush(sync_queue *q) {\n"
     "    if (q->count == 0) return 0;   /* nothing to send */\n"
     "    return send_batch(q->items, q->count);\n"
