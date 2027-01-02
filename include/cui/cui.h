@@ -2068,7 +2068,8 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
 
 /* Markdown editor: the source of a markdown text, styled where it stands.
  * You own the text: a NUL terminated buffer and its capacity, edited in place.
- * It holds exactly what was typed, and is never rewritten.
+ * It holds what was typed; only a | of a table that lacks a space beside it
+ * gets one when its table is edited.
  *
  *     static char note[64 * 1024] = "# Today\n\n- [ ] water the **fern**\n";
  *     cui_markdown_editor_result r = cui_markdown_editor(ui, "note", note, sizeof note, .height = -1);
@@ -2079,7 +2080,7 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an alert in its color.
  * Front matter, YAML between two --- at the top, is highlighted too, and so are
  * HTML tags and comments in the text. The columns of a table are in line, with
- * lines for its | marks, unless it is too wide for the editor. The marks stay,
+ * lines for its | marks, and long texts wrap in their cells. The marks stay,
  * in a quieter color. Lines wrap, those of a list item or a quote under its
  * text. An edit that would not fit in the capacity is refused whole
  * (r.refused). Keys when focused, on top of those of a text area: Ctrl+B,
