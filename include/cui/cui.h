@@ -2086,8 +2086,8 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * (r.refused). Keys when focused, on top of those of a text area: Ctrl+B,
  * Ctrl+I and Ctrl+E make the selection or the word at the caret bold, italic
  * or code, and plain again; Ctrl+Shift+X strikes it through, Ctrl+K makes it a
- * link, and in a link leaves its text; Ctrl+/ comments lines out and in, in
- * code by its language; Enter goes on with a list, a task list
+ * link, and in a link leaves its text; Ctrl+/ comments the selection or the
+ * line out and in, in code by its language; Enter goes on with a list, a task list
  * or a quote, and ends it on an empty item; Tab and Shift+Tab indent and
  * outdent list items and code, and move the focus elsewhere, or after Esc.
  * Ctrl+Click (or Click when read_only) on a link or an image reports where it

@@ -17900,6 +17900,18 @@ static void test_markdown_editor_comments(void) {
         { "# a|  ", TOGGLE, "<!-- # a| -->  " },
         { "a|\r\nb", TOGGLE, "<!-- a| -->\r\nb" },
         { "{a\n```c\nb}\nd\n```\ne", TOGGLE, "<!-- {a\n```c\nb}\nd\n``` -->\ne" },   /* a block of code as a whole */
+        { "a {b} c", TOGGLE, "a <!-- {b} --> c" },                      /* a part of a line by itself */
+        { "{a} b", TOGGLE, "<!-- {a} --> b" },
+        { "- {a}", TOGGLE, "- <!-- {a} -->" },
+        { "# a {b}", TOGGLE, "# a <!-- {b} -->" },
+        { "a{ b }c", TOGGLE, "a{ <!-- b --> }c" },
+        { "a {b\nc} d", TOGGLE, "a <!-- {b\nc} --> d" },                /* or of a paragraph */
+        { "> a {b\n> c} d", TOGGLE, "> a <!-- {b\n> c} --> d" },
+        { "{a\n\nb} c", TOGGLE, "<!-- {a\n\nb} --> c" },               /* several, from the start of a line */
+        { "^ a ^ b {c} ^\n^ - ^ - ^", TOGGLE, "^ a ^ b <!-- {c} --> ^\n^ - ^ - ^" },
+        { "^ a ^ b ^\n^ - ^ - ^\n^ {c ^ d} ^", TOGGLE, "^ a ^ b ^\n^ - ^ - ^\n<!-- ^ {c ^ d} ^ -->" },   /* none goes over two cells */
+        { "```css\na b {c} d\n```", TOGGLE, "```css\na b /* {c} */ d\n```" },
+        { "```c\na {b} c\n```", TOGGLE, "```c\n// a {b} c\n```" },
         { "```c\na|\n```", TOGGLE, "```c\n// a|\n```" },
         { "```c\n  {a\n\n    b}\n```", TOGGLE, "```c\n  // {a\n\n  //   b}\n```" },
         { "```crystal\na|\n```", TOGGLE, "```crystal\n# a|\n```" },
@@ -17921,6 +17933,9 @@ static void test_markdown_editor_comments(void) {
         { "<!-- a\n\nb|\n\nc -->", TOGGLE, "a\n\nb|\n\nc" },           /* however long */
         { "<!--\na|\n-->\nb", TOGGLE, "a|\nb" },
         { "<!--a|-->", TOGGLE, "a|" },
+        { "a {<!-- b -->} c", TOGGLE, "a {b} c" },
+        { "a `b {c} d` e", TOGGLE, "a <!-- `b {c} d` --> e" },          /* in code it would be none */
+        { "a <!-- b -{-> c}", TOGGLE, "a <!-- b -{-> c}" },            /* half of a comment */
         { "a| <!-- b -->", TOGGLE, "a| <!-- b -->" },                  /* would end at the first --> */
         { "```c\n//a|\n```", TOGGLE, "```c\na|\n```" },
         { "```c\n{// a\nb}\n```", TOGGLE, "```c\n// {// a\n// b}\n```" },   /* not all of them are one */

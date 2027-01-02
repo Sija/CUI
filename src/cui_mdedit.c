@@ -1644,11 +1644,72 @@ static void cui__mde_uncomment(cui__mde *E, int a, int b, int no, int nc) {
     cui__mde_out_done(E, &w, a, b, 3);
 }
 
-/* Makes the selected lines a comment, or takes them out of the one they are in: in code with the marks of its language,
- * elsewhere with those of HTML around all of them. */
+/* Puts a comment around [a, b). */
+static void cui__mde_comment_put(cui__mde *E, int a, int b, const char *open, const char *close) {
+    int no = (int)strlen(open), nc = (int)strlen(close);
+    for (int i = a; i + nc <= b; i++) if (!memcmp(E->buf + i, close, (size_t)nc)) return;   /* it would end there */
+    cui__mde_out w = cui__mde_out_new(E, b - a + no + nc + 2);
+    memcpy(w.t, open, (size_t)no);
+    w.n = no;
+    cui__mde_out_fill(&w, ' ', 1);
+    cui__mde_out_copy(&w, E->buf, a, b);
+    cui__mde_out_at(&w, b);
+    cui__mde_out_fill(&w, ' ', 1);
+    memcpy(w.t + w.n, close, (size_t)nc);
+    w.n += nc;
+    cui__mde_out_done(E, &w, a, b, 3);
+}
+
+static bool cui__mde_blank(char c) { return cui__mde_space(c) || c == '\r' || c == '\n'; }
+
+/* The selection without the spaces at its ends, and without a last line of which it has only the marks in front. */
+static void cui__mde_comment_trim(const cui__mde *E, bool code, int *a, int *b) {
+    const cui_edit_state *e = &E->st->ed;
+    int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
+    while (s0 < s1 && cui__mde_blank(E->buf[s0])) s0++;
+    for (;;) {
+        while (s1 > s0 && cui__mde_blank(E->buf[s1 - 1])) s1--;
+        const cui__mde_line *l = &E->L->lines[cui__mde_line_of(E->L, s1)];
+        if (l->start <= s0 || s1 > l->start + (code ? l->m.quote_end : l->m.content)) break;
+        s1 = l->start;
+    }
+    *a = s0; *b = s1;
+}
+
+/* Whether a comment can go around [*a, *b), which is a part of its lines. In text a comment ends with the paragraph or the
+ * cell, unless it begins a line, and it has to go around a whole span of code. */
+static bool cui__mde_comment_part(const cui__mde *E, bool code, int *a, int *b) {
+    const cui__mde_layout *L = E->L;
+    const uint8_t *style = L->style;
+    int s0 = *a, s1 = *b;
+    const cui__mde_line *l0 = &L->lines[cui__mde_line_of(L, s0)], *l1 = &L->lines[cui__mde_line_of(L, s1)];
+    if (s1 <= s0) return false;
+    int first = cui__mde_line_text(E, l0, code), end = l1->end;
+    while (end > first && cui__mde_space(E->buf[end - 1])) end--;
+    if (!code) {
+        if (cui__mde_escaped(E, s0)) s0--;
+        while (s0 > l0->start && (style[s0 - 1] & CUI__MD_CODE) && (style[s0] & CUI__MD_CODE)) s0--;   /* in it a comment is none */
+        while (s1 < l1->end && (style[s1 - 1] & CUI__MD_CODE) && (style[s1] & CUI__MD_CODE)) s1++;
+    }
+    *a = s0; *b = s1;
+    if (s0 <= first && s1 >= end) return false;   /* whole lines */
+    if (code) return true;
+    for (int i = s0; i <= s1; i += CUI_MAX(1, s1 - s0)) if (i > 0 && L->html[i - 1] == CUI__TK_COMMENT && L->html[i] == CUI__TK_COMMENT) return false;   /* it cuts one in two */
+    for (const cui__mde_line *l = l0; l <= l1; l += CUI_MAX(1, l1 - l0))
+        if (cui__mde_code(l) || l->front || l->m.kind == CUI__MDL_RULE || l->m.kind == CUI__MDL_UNDERLINE || l->table == CUI__MDE_DASHES) return false;
+    bool begins = s0 <= l0->start + l0->m.content, nested = l0->m.quote || l1->m.quote || (l0->in_item && (l0->m.list ? s0 > first : true)) || l1->in_item;
+    if (begins && l1 > l0 && (nested || first - l0->start > 3 || memchr(E->buf + l0->start, '\t', (size_t)(first - l0->start)))) return false;   /* there it would be a block of its own, which all of its lines have to be in */
+    int last = l1->start + l1->m.quote_end;
+    if (l1 > l0 && cui__mde_block_mark(E->buf + last, s1 - last)) return false;   /* a * with a space behind it begins an item */
+    int from, to;
+    if (l0->para == l1->para && cui__mde_inline_span(L, l0->para, cui__mde_span_at(L, l0->para, s0), &from, &to) && s1 <= to && (s0 >= from || (s0 == first && !l0->table))) return true;
+    return s0 == first && !l0->table && !l1->table;
+}
+
+/* Makes the selection a comment, or takes it out of the one it is in. Without one, or when it goes over more than one
+ * comment can, that is its lines as a whole: in code with the marks of its language, elsewhere with those of HTML. */
 static void cui__mde_comment(cui__mde *E) {
     const cui__mde_line *lines = E->L->lines;
-    const cui_edit_state *e = &E->st->ed;
     int k0, k1;
     cui__mde_selected(E, &k0, &k1);
     if (!lines[k1].front) while (lines[k0].front) k0++;
@@ -1668,8 +1729,11 @@ static void cui__mde_comment(cui__mde *E) {
     int no = (int)strlen(open), nc = (int)strlen(close), from, to;
     int a = cui__mde_line_text(E, &lines[k0], code), b = lines[k1].end;
     while (b > a && cui__mde_space(E->buf[b - 1])) b--;
-    if (cui__mde_comment_around(E, CUI_MIN(e->cursor, e->anchor), CUI_MAX(e->cursor, e->anchor), fence, open, close, &from, &to) ||
+    int p0, p1;
+    cui__mde_comment_trim(E, code, &p0, &p1);
+    if (cui__mde_comment_around(E, p0, p1, fence, open, close, &from, &to) ||
         cui__mde_comment_around(E, a, b, fence, open, close, &from, &to)) { cui__mde_uncomment(E, from, to, no, nc); return; }
+    if (cui__mde_comment_part(E, code, &p0, &p1)) { cui__mde_comment_put(E, p0, p1, open, close); return; }
     if (!code) {   /* a block of code is in it as a whole */
         while (k0 > 0 && cui__mde_in_fence(E->L, k0)) k0--;
         int last = k1;
@@ -1691,18 +1755,7 @@ static void cui__mde_comment(cui__mde *E) {
         at = E->buf[a] == '\t' ? (at / 4 + 1) * 4 : at + 1;
         if (at > col) break;
     }
-    b = CUI_MAX(a, b);
-    for (int i = a; i + nc <= b; i++) if (!memcmp(E->buf + i, close, (size_t)nc)) return;   /* it would end there */
-    cui__mde_out w = cui__mde_out_new(E, b - a + no + nc + 2);
-    memcpy(w.t, open, (size_t)no);
-    w.n = no;
-    cui__mde_out_fill(&w, ' ', 1);
-    cui__mde_out_copy(&w, E->buf, a, b);
-    cui__mde_out_at(&w, b);
-    cui__mde_out_fill(&w, ' ', 1);
-    memcpy(w.t + w.n, close, (size_t)nc);
-    w.n += nc;
-    cui__mde_out_done(E, &w, a, b, 3);
+    cui__mde_comment_put(E, a, CUI_MAX(a, b), open, close);
 }
 
 /* ---- headings, lists and quotes for whole lines, from the toolbar ---- */
