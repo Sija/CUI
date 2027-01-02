@@ -813,6 +813,7 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
     const md_font *f = &p->f;
     float fh = cui__font_line_height(ui, f->reg, f->size), asc = cui__font_ascent(ui, f->reg, f->size);
     float th = CUI_MAX(1.0f, f->size / 13.0f);
+    float from = 0;   /* where the link begins in this line */
     for (int k = 0; k < p->n; k++) {
         const md_seg *s = &p->seg[k];
         float top = n->rect.y + (float)s->line * f->lh;
@@ -834,8 +835,11 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         if (s->link >= 0) {
             float a = p->underline_rest ? 0.8f + 0.2f * hv : 0.35f + 0.65f * hv;
             cui_draw_rect(ui, (cui_rect){ x, base + CUI_MAX(1.5f, size * 0.14f), s->w, th }, CUI_CORNERS(0), cui_alpha(col, a));
+            /* one ring around all pieces of the link in this line */
+            if (k == 0 || s[-1].link != s->link || s[-1].line != s->line) from = x;
+            bool ends = k + 1 == p->n || s[1].link != s->link || s[1].line != s->line;
             float fo = p->focus[s->link];
-            if (fo > 0.01f) cui__draw_focus_ring(ui, (cui_rect){ x - 2, top + 1, s->w + 4, f->lh - 2 }, CUI_CORNERS(4), fo);
+            if (ends && fo > 0.01f) cui__draw_focus_ring(ui, (cui_rect){ from - 2, top + 1, x + s->w - from + 4, f->lh - 2 }, CUI_CORNERS(4), fo);
         }
     }
 }

@@ -17758,6 +17758,26 @@ static void test_markdown_details(void) {
     }
     cui_destroy(ui);
 }
+/* The focus ring goes around a link as a whole, one in each of its lines. */
+static void test_markdown_link_ring(void) {
+    static const struct { const char *text; int rings; } cases[] = {
+        { "[a](u)", 1 }, { "[a &amp; b](u)", 1 }, { "[a **b** `c` *d*](u) [e](v)", 1 }, { "[a](u)[b](v)", 1 }, { "[a  \nb &amp; c](u)", 2 },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        int bordered[2];
+        for (int k = 0; k < 2; k++) {
+            if (k) key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+            run(ui, build_md_details, &t, 30);
+            const cui_draw_data *dd = cui_get_draw_data(ui);
+            bordered[k] = 0;
+            for (int q = 0; q < dd->vertex_count; q++) bordered[k] += dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0;
+        }
+        CHECK(bordered[1] - bordered[0] == 4 * cases[i].rings);
+        cui_destroy(ui);
+    }
+}
 /* A URL in a tag ends at its quote or bracket. */
 static void test_markdown_tag_links(void) {
     static const char *const cases[] = { "<a href=\"https://a.b/c\">x</a>", "<a href='https://a.b/c'/>", "<p\na=\"https://a.b/c\">\nx\n</p>", "\"https://a.b/c\"" };
@@ -23471,6 +23491,7 @@ int main(void) {
     test_markdown_details();
     test_markdown_scroll();
     test_markdown_tag_links();
+    test_markdown_link_ring();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();
