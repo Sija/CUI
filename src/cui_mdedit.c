@@ -1887,6 +1887,25 @@ static const char *cui__mde_link_under(const cui__mde *E) {
     return cui__mde_inline_span(L, k, cui__mde_span_at(L, k, pos), &from, &to) && pos >= from && pos < to ? cui__md_link_at(E->ui, L->text + from, to - from, pos - from) : NULL;
 }
 
+/* Goes to the heading that a link like #some-title names. Returns whether there is one. */
+static bool cui__mde_jump(cui__mde *E, const char *link) {
+    const cui__mde_layout *L = E->L;
+    int n = 0, from, to;
+    if (*link != '#') return false;
+    cui__md_title *titles = cui__frame_alloc(E->ui, sizeof *titles * (size_t)L->nlines);
+    int *at = cui__frame_alloc(E->ui, sizeof *at * (size_t)(L->nlines + 1));
+    for (int k = 0; k < L->nlines; k = L->lines[k].para_end + 1)
+        if (L->lines[k].m.kind == CUI__MDL_HEADING && cui__mde_inline_span(L, k, 0, &from, &to)) { titles[n] = (cui__md_title){ L->text + from, to - from }; at[n++] = k; }
+    at[n] = 0;
+    int k = cui__md_anchor(E->ui, link, titles, n);
+    if (k < 0) return false;
+    const cui__mde_line *l = &L->lines[at[k]];
+    cui__mde_move(E, k < n ? l->start + l->m.text : 0, false);
+    E->st->sy = l->y;
+    E->st->last_activity = E->ui->time;
+    return true;
+}
+
 static void cui__mde_pointer(cui__mde *E) {
     cui__mde_state *st = E->st;
     cui_ctx *ui = E->ui;
@@ -1899,7 +1918,7 @@ static void cui__mde_pointer(cui__mde *E) {
     if (E->known) {
         bool eol;
         int pos = cui__mde_hit(E, ui->mx - E->br.x - CUI__MDE_PAD_X, (double)(ui->my - E->br.y - CUI__MDE_PAD_Y) + st->sy, &eol);
-        if (link && ui->mpressed[0]) E->clicked_link = link;   /* the caret stays */
+        if (link && ui->mpressed[0]) { if (!cui__mde_jump(E, link)) E->clicked_link = link; }   /* the caret stays, but for a heading */
         else if (E->in.hovered && ui->mpressed[0]) cui__mde_press(E, pos, eol);
         else if (st->drag && E->in.active && ui->mdown[0]) cui__mde_drag(E, pos, eol);
         if (st->bar_drag && E->in.active && ui->mdown[0]) {

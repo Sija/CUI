@@ -1023,6 +1023,8 @@ void cui__scroll_end_ex(cui_ctx *ui);
 /* moves scroll area scroll_id the least that shows row_id, both from last frame's layout;
  * cui_scroll_reveal by id (cui_widgets.c) */
 void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id);
+/* moves it so that row_id is at the top of the view, with this much above it, as far as there is content below */
+void cui__scroll_to_row(cui_ctx *ui, cui_id scroll_id, cui_id row_id, float above);
 /* a click on sortable header `column` of a table or data grid (cui_data.c): the same column
  * reverses, another starts high to low when it is `descending_first`, else low to high */
 void cui__sort_header_click(cui_table_sort *sort, int column, bool descending_first);
@@ -1113,6 +1115,10 @@ typedef struct { int from, to, a, b; bool image; } cui__md_link_source;
 bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out);
 /* Whether a link or an address, other than an image, has a part in [a, b). */
 bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b);
+typedef struct { const char *s; int n; } cui__md_title;   /* the text of a heading */
+/* The heading that a link like #some-title goes to, by the names that GitHub gives them: its index, n for the start of the
+ * text (# and #top), -1 when there is none. */
+int cui__md_anchor(cui_ctx *ui, const char *link, const cui__md_title *titles, int n);
 typedef enum { CUI__MDL_TEXT, CUI__MDL_BLANK, CUI__MDL_HEADING, CUI__MDL_UNDERLINE, CUI__MDL_RULE, CUI__MDL_FENCE, CUI__MDL_CODE, CUI__MDL_ALERT, CUI__MDL_COMMENT } cui__md_line_kind;
 /* What one line is. The offsets are bytes from its start, and the columns count after its quote marks. */
 typedef struct {

@@ -17645,6 +17645,73 @@ static void test_markdown_editor_toolbar(void) {
 }
 
 /* Tags and comments are in the colors of code, and nothing that only looks like one is. */
+typedef struct { const char *text; cui_markdown_result res; bool loose; char link[64]; } md_jump_test;
+static void build_md_jump(cui_ctx *ui, void *data) {
+    md_jump_test *t = data;
+    if (t->loose) { t->res = cui_markdown(ui, "md", t->text); }
+    else cui_scroll(ui, .id = "area", .width = CUI_PX(500), .height = CUI_PX(300)) t->res = cui_markdown(ui, "md", t->text);
+    if (t->res.link) snprintf(t->link, sizeof t->link, "%s", t->res.link);
+}
+
+static void test_markdown_anchors(void) {
+    printf("markdown: links to headings\n");
+#define GAP "\n\na\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng\n\nh\n\ni\n\nj\n\nk\n\nl\n\nm\n\nn\n\n"
+    static const struct { const char *link, *titles; int to; } cases[] = {   /* the heading that it goes to, from 1, 0: the start, -1: none */
+        { "#about", "# About" GAP "# Other" GAP, 1 },
+        { "#About", "# Other" GAP "## About" GAP, 2 },
+        { "#what-is-it-really", "# What *is* `it`, **really**?" GAP, 1 },
+        { "#a--b_c", "A & b_c\n===" GAP, 1 },
+        { "#x-1", "# X" GAP "# X" GAP, 2 },
+        { "#a-link-tag", "# A [link](u) <b>tag</b>" GAP, 1 },
+        { "#%C5%BC%C3%B3%C5%82w", "# \xc5\xbb\xc3\x93\xc5\x81W" GAP, 1 },
+        { "#in-a-quote", "> - # In a quote" GAP, 1 },
+        { "#", "# X" GAP, 0 },
+        { "#top", "# X" GAP, 0 },
+        { "#top", "# X" GAP "# Top" GAP, 2 },
+        { "#nope", "# X" GAP, -1 },
+        { "#x%", "# X" GAP, -1 },
+        { "a#x", "# X" GAP, -1 },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        for (int loose = 0; loose < 2; loose++) {
+            cui_ctx *ui = new_ctx();
+            static char text[1024];
+            snprintf(text, sizeof text, "[go](%s)" GAP "%s" GAP, cases[i].link, cases[i].titles);
+            md_jump_test t = { text, .loose = loose == 1 };
+            run(ui, build_md_jump, &t, 3);
+            cui_rect r = cui_get_rect(ui, cui_make_id(ui, "md"));
+            click_at(ui, build_md_jump, &t, r.x + 6, r.y + 10);
+            run(ui, build_md_jump, &t, 90);
+            float y = cui_get_rect(ui, cui_make_id(ui, "md")).y;
+            bool goes = cases[i].to >= 0 && !loose;
+            CHECK(goes ? !*t.link : !strcmp(t.link, cases[i].link));
+            if (cases[i].to <= 0 || loose) { CHECK_NEAR(y, r.y, 0.6f); }
+            else CHECK(r.y - y > 250.0f * (float)cases[i].to);
+            if (goes && cases[i].to > 0) {   /* the heading is the first text in view, a little below the top */
+                const cui_draw_data *dd = cui_get_draw_data(ui);
+                float top = 1e9f;
+                for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_TEXT && dd->vertices[q].y > r.y + 4) top = fminf(top, dd->vertices[q].y);
+                CHECK(top > r.y + 8 && top < r.y + 40);
+            }
+            cui_destroy(ui);
+        }
+    }
+    /* the editor puts the caret there, and the heading at the top */
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    float y0 = mde_caret_at(ui, &c, "|x").y;
+    CHECK(!*mde_click(ui, &c, "[g|o](#some-title)" GAP "## Some *title*" GAP GAP, CUI_MOD_PRIMARY));
+    run(ui, build_mde, &c, 2);
+    CHECK(c.r.cursor == (int)(strstr(c.buf, "Some") - c.buf) && c.r.anchor == c.r.cursor);
+    CHECK_NEAR(g_mde_caret.y, y0, 10.0f);   /* a heading has some room above it */
+    CHECK(!strcmp(mde_click(ui, &c, "[g|o](#nope)\n\n# x", CUI_MOD_PRIMARY), "#nope"));
+#undef GAP
+    cui_destroy(ui);
+}
+
 /* Where the last character drawn begins, and what the text takes up. */
 static float last_text_x(cui_ctx *ui) {
     const cui_draw_data *dd = cui_get_draw_data(ui);
@@ -23175,6 +23242,7 @@ int main(void) {
     test_markdown_editor_links();
     test_markdown_editor_toolbar();
     test_markdown_html();
+    test_markdown_anchors();
     test_markdown_editor_html();
     test_markdown_editor_tables();
     test_markdown_editor_comments();

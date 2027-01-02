@@ -1969,7 +1969,8 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * flickers between styles. An unclosed code fence always runs to the end.
  *
  * Links use the accent color with an underline that firms up on hover, show
- * their URL as a tooltip, take Tab focus and activate with Enter. Text is not
+ * their URL as a tooltip, take Tab focus and activate with Enter. One like
+ * #some-title scrolls to the heading "Some title". Text is not
  * selectable (CUI text has no selection yet); code blocks have a copy button.
  * Parsing allocates only from the frame arena (about 16 bytes a line and a
  * few dozen per inline marker), so a long reply re-parses every frame. */
@@ -1984,7 +1985,7 @@ typedef struct cui_markdown_opts {
     bool compact;              /* smaller headings and tighter spacing, for chat bubbles */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
-    const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
+    const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL, also when it goes to a heading; frame memory */
     const char *hovered_link;  /* URL of the link under the pointer, or NULL; frame memory */
     int task_offset;           /* a task box was toggled: byte offset in text of the character between its brackets, else -1 */
     int task_line;             /* that item's 1 based line in text, 0 when none */
@@ -2092,7 +2093,7 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * or a quote, and ends it on an empty item; Tab and Shift+Tab indent and
  * outdent list items and code, and move the focus elsewhere, or after Esc.
  * Ctrl+Click (or Click when read_only) on a link or an image reports where it
- * goes in `clicked_link`. `.toolbar` adds buttons for these and for headings,
+ * goes in `clicked_link`, and one like #some-title goes to that heading. `.toolbar` adds buttons for these and for headings,
  * lists and quotes. On a Mac it is Cmd for Ctrl. */
 typedef struct cui_markdown_editor_opts {
     int _;

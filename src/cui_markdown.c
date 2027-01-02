@@ -590,6 +590,72 @@ static char *md_plain(cui_ctx *ui, const md_inline *in) {
     return out;
 }
 
+/* ---- links to a heading ---- */
+
+static uint32_t md_lower_cp(uint32_t c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) || (c >= 0x410 && c <= 0x42F)) return c + 32;
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c | 1;
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return c + (c & 1);
+    return c;
+}
+
+/* What a name is made of: letters, digits, - and _, in lower case, with - for each space. 0: nothing. */
+static uint32_t md_name_cp(uint32_t c) {
+    if (c == ' ' || c == '\t' || c == '\n') return '-';
+    if (c < 0x80 && !md_letter((char)c) && !(c >= '0' && c <= '9') && c != '-' && c != '_') return 0;
+    if ((c >= 0x80 && c < 0xC0 && c != 0xAA && c != 0xB5 && c != 0xBA) || c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c <= 0x206F) || (c >= 0x2190 && c <= 0x2BFF) ||
+        (c >= 0x3000 && c <= 0x303F) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0x1F000 && c <= 0x1FAFF)) return 0;   /* punctuation and emoji */
+    return md_lower_cp(c);
+}
+
+/* The name of a heading; not ended by a NUL. */
+static cui__md_title md_name(cui_ctx *ui, cui__md_title t) {
+    md_inline in = md_parse_inline(ui, t.s, t.n, false, false);
+    md_split_html(ui, &in, t.s, t.n);
+    char *out = cui__frame_alloc(ui, (size_t)t.n * 2 + 8);
+    int o = 0;
+    for (int k = 0; k < in.nruns; k++) {
+        const md_run *R = &in.runs[k];
+        if (R->style & (MS_HTML | MS_BREAK)) { if ((R->style & MS_BREAK) && *R->p == '\n') out[o++] = '-'; continue; }
+        for (int i = 0; i < R->len;) {
+            uint32_t c;
+            i += cui__utf8_decode(R->p + i, R->len - i, &c);
+            if ((c = md_name_cp(c)) != 0) o += cui__utf8_encode(c, out + o);
+        }
+    }
+    return (cui__md_title){ out, o };
+}
+
+static int md_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
+
+int cui__md_anchor(cui_ctx *ui, const char *link, const cui__md_title *titles, int n) {
+    if (*link++ != '#') return -1;
+    int len = (int)strlen(link), b = 0, w = 0;
+    char *bytes = cui__frame_alloc(ui, (size_t)len + 1), *want = cui__frame_alloc(ui, (size_t)len * 4 + 1);
+    for (int i = 0; i < len; i++) {   /* %C3%A9 */
+        int hi = link[i] == '%' && i + 2 < len ? md_hex(link[i + 1]) : -1, lo = hi >= 0 ? md_hex(link[i + 2]) : -1;
+        bytes[b++] = lo >= 0 ? (char)(hi * 16 + lo) : link[i];
+        if (lo >= 0) i += 2;
+    }
+    for (int i = 0; i < b;) {
+        uint32_t c;
+        i += cui__utf8_decode(bytes + i, b - i, &c);
+        w += cui__utf8_encode(md_lower_cp(c), want + w);
+    }
+    cui__md_title *names = cui__frame_alloc(ui, sizeof *names * (size_t)(n + 1));
+    for (int k = 0; k < n; k++) {
+        names[k] = md_name(ui, titles[k]);
+        int nl = names[k].n, same = 0;
+        if (nl == 0 || w < nl || memcmp(want, names[k].s, (size_t)nl)) continue;
+        for (int q = 0; q < k; q++) same += names[q].n == nl && !memcmp(names[q].s, names[k].s, (size_t)nl);
+        char tail[16] = "";
+        if (same) snprintf(tail, sizeof tail, "-%d", same);   /* the second one of a name is name-1 */
+        if (w - nl == (int)strlen(tail) && !memcmp(want + nl, tail, (size_t)(w - nl))) return k;
+    }
+    return w == 0 || (w == 3 && !memcmp(want, "top", 3)) ? n : -1;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Inline layout                                                            */
 /* ------------------------------------------------------------------------ */
@@ -824,9 +890,14 @@ typedef struct {
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
     cui_color *tokens;           /* NULL with a custom color */
     int link_seq, code_seq, table_seq;
+    struct md_title *titles;     /* the headings so far, the last one first */
+    int ntitles;
+    cui_id title_id;             /* of the heading that is being built */
+    const char *jump;            /* a clicked link to one of them, or NULL */
     cui_markdown_result *res;
 } md_ctx;
 
+typedef struct md_title { cui__md_title text; cui_id id; struct md_title *prev; } md_title;
 typedef struct { float w; int depth; bool tight; cui_color fg; } md_box;
 
 enum { BK_NONE, BK_PARA, BK_HEADING, BK_CODE, BK_LIST, BK_QUOTE, BK_HR, BK_TABLE };
@@ -889,10 +960,12 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         const char *url = NULL;
         if (r.hovered || r.clicked) url = md_link_url(ui, lk);
         if (r.hovered) { cui__set_cursor(ui, CUI_CURSOR_HAND); c->res->hovered_link = url; }
-        if (r.clicked) c->res->link = url;
+        if (r.clicked && *url == '#') c->jump = url;
+        else if (r.clicked) c->res->link = url;
         if (!lk->autolink) { ui->last_id = id; cui_tooltip(ui, r.hovered && url ? url : ""); }
     }
-    int leaf = cui__leaf(ui, 0, CUI_FILL, CUI_PX((float)L.lines * f->lh));
+    int leaf = cui__leaf(ui, c->title_id, CUI_FILL, CUI_PX((float)L.lines * f->lh));
+    c->title_id = 0;
     md_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->seg = L.seg; p->n = L.n; p->f = *f;
     p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg; p->tokens = c->tokens;
@@ -988,6 +1061,10 @@ static float md_heading(md_ctx *c, const md_box *b, int level, const char *s, in
     size *= scale;
     cui_font font = size >= 26 ? CUI_FONT_DISPLAY : CUI_FONT_MEDIUM;
     md_font f = md_make_font(c, size, font, font, size >= 26 ? 1.2f : 1.35f);
+    md_title *t0 = cui__frame_alloc(c->ui, sizeof *t0);
+    c->title_id = cui__hash(&c->ntitles, sizeof c->ntitles, c->id ^ 0x3D717Eu);
+    *t0 = (md_title){ { s, len }, c->title_id, c->titles };
+    c->titles = t0; c->ntitles++;
     return md_inline_block(c, s, len, &f, level >= 6 ? c->fg2 : b->fg, tail, b->w);
 }
 
@@ -1837,6 +1914,21 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     return best;
 }
 
+/* Follows the clicked link to a heading in the scroll area that the view is in; without one, or a heading of that name,
+ * the link is the caller's. */
+static void md_jump(md_ctx *c) {
+    cui_ctx *ui = c->ui;
+    int area = cui__current(ui), n = c->ntitles;
+    while (area >= 0 && !(ui->nodes[area].flags & CUI_NF_SCROLL_Y)) area = ui->nodes[area].parent;
+    cui__md_title *titles = cui__frame_alloc(ui, sizeof *titles * (size_t)(n + 1));
+    cui_id *ids = cui__frame_alloc(ui, sizeof *ids * (size_t)(n + 1));
+    ids[n] = c->id;
+    for (const md_title *t = c->titles; t; t = t->prev) { titles[--n] = t->text; ids[n] = t->id; }
+    int to = area >= 0 ? cui__md_anchor(ui, c->jump, titles, c->ntitles) : -1;
+    if (to >= 0) cui__scroll_to_row(ui, ui->nodes[area].id, ids[to], 12 * c->u);
+    else c->res->link = c->jump;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Public                                                                   */
 /* ------------------------------------------------------------------------ */
@@ -1917,6 +2009,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
 
     cui_pop_id(ui);
     cui__close(ui);
+    if (c.jump) md_jump(&c);
     if (c.fit) ui->nodes[root].pref_hint = CUI_MAX(1.0f, CUI_MIN(natural, 1e6f));
     ui->last_id = id;
     return res;
