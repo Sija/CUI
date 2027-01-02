@@ -1788,6 +1788,11 @@ SCENE(json_view) {
 /* markdown view: the text is static, so ticking a task box on the live page
  * edits it, and links report where they go instead of opening */
 static char md_notes[2048] =
+    "---\n"
+    "version: 2.4\n"
+    "date: 2026-03-04\n"
+    "---\n"
+    "\n"
     "## Tern 2.4 release notes\n"
     "\n"
     "The ~~beta~~ sync engine is now the default. It batches writes, so **a 2,000 item import takes 3.1 s** instead of 14 s. "
@@ -1807,6 +1812,9 @@ static char md_notes[2048] =
     "- [ ] Tag the release\n"
     "\n"
     "> Builds made before March 4 still read the old cache format, but they write the new one.\n"
+    "\n"
+    "> [!WARNING]\n"
+    "> A workspace that has been migrated **cannot be opened** in 2.3 again.\n"
     "\n"
     "```c\n"
     "int sync_flush(sync_queue *q) {\n"
@@ -4988,7 +4996,7 @@ int main(int argc, char **argv) {
         { "data-grid", scene_data_grid, 760, 312, true }, { "code-block", scene_code_block, 720, 340, true },
         { "tree-table", scene_tree_table, 760, 576, true }, { "tree-table-drag", scene_tree_table_drag, 600, 420, true },
         { "tree-table-menu", scene_tree_table_menu, 600, 420, true }, { "path-bar", scene_path_bar, 680, 330, true },
-        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true },
+        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 1030, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
         { "markdown-editor", scene_markdown_editor, 560, 642, true },

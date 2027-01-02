@@ -1030,14 +1030,50 @@ static md_line md_scan_item(cui__md_scan *st, cui__md_source_line *out, md_line 
     return R;
 }
 
-/* Which alert the first line of a quote makes of it, 0 when it is a plain one. */
-static uint8_t md_alert(md_line T) {
-    static const char *const names[] = { "[!note]", "[!tip]", "[!important]", "[!warning]", "[!caution]" };
+static const struct { const char *mark, *name, *icon; cui_tone tone; } md_alerts[] = {
+    { "[!note]", "Note", CUI_ICON_INFO, CUI_TONE_INFO },
+    { "[!tip]", "Tip", CUI_ICON_SPARKLES, CUI_TONE_SUCCESS },
+    { "[!important]", "Important", CUI_ICON_MESSAGE_SQUARE, CUI_TONE_VIOLET },
+    { "[!warning]", "Warning", CUI_ICON_TRIANGLE_ALERT, CUI_TONE_WARNING },
+    { "[!caution]", "Caution", CUI_ICON_CIRCLE_ALERT, CUI_TONE_DANGER },
+};
+
+/* Which alert the first line of a quote makes of it, 0 when it is a plain one. *open: the line is the
+ * beginning of a mark, which the text still to come may finish. */
+static uint8_t md_alert(md_line T, bool *open) {
     T = md_trim(T);
-    for (int k = 0; k < CUI_COUNTOF(names); k++) {
+    if (open) *open = false;
+    for (int k = 0; k < CUI_COUNTOF(md_alerts); k++) {
+        const char *mark = md_alerts[k].mark;
         int i = 0;
-        while (i < T.len && names[k][i] && cui__ascii_lower((unsigned char)T.s[i]) == names[k][i]) i++;
-        if (i == T.len && !names[k][i]) return (uint8_t)(k + 1);
+        while (i < T.len && mark[i] && cui__ascii_lower((unsigned char)T.s[i]) == mark[i]) i++;
+        if (i < T.len) continue;
+        if (!mark[i]) return (uint8_t)(k + 1);
+        if (open && i > 0) *open = true;
+    }
+    return 0;
+}
+
+cui_color cui__md_alert_color(cui_ctx *ui, int alert) { return cui__tone_color(ui, md_alerts[alert - 1].tone); }
+
+/* Whether the line [s, s + n) is a mark of front matter: --- and nothing else, or ... at its end. */
+static bool md_front_mark(const char *s, int n, bool end) {
+    while (n > 0 && (md_sp(s[n - 1]) || s[n - 1] == '\r')) n--;
+    return n == 3 && (!memcmp(s, "---", 3) || (end && !memcmp(s, "...", 3)));
+}
+
+/* An empty line after the first --- makes that a rule. */
+int cui__md_front_end(const char *text, int len) {
+    const char *s = text, *end = s + len;
+    for (int k = 0; s <= end; k++) {
+        const char *nl = memchr(s, '\n', (size_t)(end - s));
+        int n = (int)((nl ? nl : end) - s), i = 0;
+        if (k == 0 && !md_front_mark(s, n, false)) return 0;
+        while (i < n && (md_sp(s[i]) || s[i] == '\r')) i++;
+        if (k == 1 && (i == n || md_front_mark(s, n, true))) return 0;
+        if (k > 1 && md_front_mark(s, n, true)) return (int)(s - text) + n;
+        if (!nl) return 0;
+        s = nl + 1;
     }
     return 0;
 }
@@ -1075,7 +1111,7 @@ void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_li
     }
     if (depth != st->quote) { st->items[1] = 0; st->para = false; }
     if (depth > 0) st->items[0] = md_items_at(st, 0, md_indent(L, NULL));   /* a quote may be in an item, which goes on after it */
-    bool mark = depth == 1 && st->quote == 0 && !st->items[0] && md_indent(T, NULL) < 4 && (st->alert = md_alert(T)) != 0;   /* only a quote's first line */
+    bool mark = depth == 1 && st->quote == 0 && !st->items[0] && md_indent(T, NULL) < 4 && (st->alert = md_alert(T, NULL)) != 0;   /* only a quote's first line */
     if (depth == 0) st->alert = 0;
     st->quote = depth;
     out->alert = st->alert;
@@ -1303,8 +1339,27 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
     return j;
 }
 
+/* The name of an alert with its icon. */
+static float md_alert_title(md_ctx *c, int alert, cui_color color, float W) {
+    cui_ctx *ui = c->ui;
+    const char *name = md_alerts[alert - 1].name;
+    md_font f = md_body(c);
+    f.reg = f.bold;
+    float icon = f.size * 1.15f, gap = 6 * c->u;
+    int row = cui__node_new(ui, 0);
+    cui_node *rn = &ui->nodes[row];
+    rn->dir = CUI_ROW; rn->align = CUI_ALIGN_CENTER; rn->w = CUI_FILL; rn->gap = gap;
+    cui__open(ui, row);
+    cui_icon(ui, md_alerts[alert - 1].icon, icon, color);
+    float w = md_inline_block(c, name, (int)strlen(name), &f, color, false, W - icon - gap);
+    cui__close(ui);
+    return w + icon + gap;
+}
+
 static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, float *nat) {
     cui_ctx *ui = c->ui;
+    int alert = 0;
+    bool held = false;
     md_line *sub = cui__frame_alloc(ui, sizeof(md_line) * (size_t)(n - i));
     int count = 0, j = i;
     bool prev_text = false;
@@ -1314,8 +1369,12 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         if (ind < 4 && T.len > 0 && T.s[0] == '>') {
             T = md_skip(T, 1);
             if (T.len > 0 && md_sp(T.s[0])) T = md_skip(T, 1);
-            sub[count++] = T;
-            prev_text = !md_blank(T);
+            if (j == i && b->depth == 0 && md_indent(T, NULL) < 4) {   /* an alert, but not in a list or another quote */
+                alert = md_alert(T, &held);
+                held = held && md_open_line(c, L[j]);
+            }
+            if (!(j == i && (alert || held))) sub[count++] = T;
+            prev_text = !md_blank(T) && !(j == i && alert);
         } else if (prev_text && !md_blank(L[j]) && !md_interrupts(L[j])) {
             sub[count++] = L[j];   /* lazy continuation of a quoted paragraph */
         } else break;
@@ -1327,14 +1386,21 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     qn->w = CUI_FILL;
     qn->pad[3] = 14 * u;
     cui_color *rc = cui__frame_alloc(ui, sizeof *rc);
-    *rc = c->rail_c;
+    *rc = alert && !c->custom_color ? cui__md_alert_color(ui, alert) : c->rail_c;
     qn->paint = md_paint_rail;
     qn->paint_data = rc;
     cui__open(ui, q);
-    md_box qb = { b->w - 14 * u, b->depth + 1, false, c->fg2 };
+    md_box qb = { b->w - 14 * u, b->depth + 1, false, alert ? b->fg : c->fg2 };
+    float title = 0;
+    if (alert) {
+        title = md_alert_title(c, alert, c->custom_color ? c->fg : *rc, qb.w);
+        bool more = false;
+        for (int k = 0; k < count; k++) more |= !md_blank(sub[k]);
+        if (more) md_space(c, 4 * u);
+    } else if (held) md_space(c, md_body(c).lh);   /* what the line is going to be is not known yet */
     float w = md_blocks(c, sub, count, &qb);
     cui__close(ui);
-    if (nat) *nat = w + 14 * u;
+    if (nat) *nat = CUI_MAX(w, title) + 14 * u;
     return j;
 }
 
@@ -1411,6 +1477,19 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     return j;
 }
 
+/* Front matter at the top of the text, drawn as YAML. Returns how many lines it took. */
+static int md_front(md_ctx *c, const md_line *L, int n, float *nat) {
+    int end = cui__md_front_end(c->src, c->len), k = 0;
+    if (!end && c->streaming && n > 0 && md_front_mark(L[0].s, L[0].len, false)) {
+        /* its end may still come: the first line tells it from a rule with text below */
+        if (n == 1 || (md_open_line(c, L[1]) && !md_blank(L[1]) && !md_has(L[1], ':'))) return n;
+        if (md_has(L[1], ':')) end = c->len + 1;
+    }
+    while (k < n && L[k].off < end) k++;
+    if (k > 0) *nat = md_code(c, L + 1, end > c->len ? k - 1 : k - 2, 0, (md_line){ "yaml", 4, 0 });
+    return k;
+}
+
 static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     cui_ctx *ui = c->ui;
     float best = 0;
@@ -1421,7 +1500,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         if (k) best = md_paragraph(c, b, keep, k);
         return best;
     }
-    int i = 0, prev = BK_NONE;
+    int i = b->depth == 0 ? md_front(c, L, n, &best) : 0, prev = i > 0 ? BK_CODE : BK_NONE;
     while (i < n) {
         md_line Li = L[i];
         if (md_blank(Li)) { i++; continue; }

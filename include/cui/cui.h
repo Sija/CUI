@@ -1951,10 +1951,13 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * ![images](url) (shown as links to the image), <https://autolinks>, bare
  * https:// and www. links, backslash escapes, &amp; &lt; &gt; &quot; &#39;
  * &nbsp;, bullet (- * +) and ordered (1. or 1)) lists nested by indentation,
- * task items (- [ ] and - [x]), block quotes, fenced code blocks (``` or ~~~
- * with a language, drawn by cui_code_block with its highlighter), indented
- * code, horizontal rules (--- *** ___) and pipe tables with an alignment row
- * (drawn with cui_table, scrolling sideways when narrower than their columns).
+ * task items (- [ ] and - [x]), block quotes, alerts (a quote that begins with
+ * [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] on a line of its
+ * own), front matter (YAML between --- and --- at the top, drawn as code),
+ * fenced code blocks (``` or ~~~ with a language, drawn by cui_code_block with
+ * its highlighter), indented code, horizontal rules (--- *** ___) and pipe
+ * tables with an alignment row (drawn with cui_table, scrolling sideways when
+ * narrower than their columns).
  * Everything else (HTML, reference links, footnotes, math) shows as plain
  * text. Containers nest at most 12 deep; deeper content shows as text.
  *

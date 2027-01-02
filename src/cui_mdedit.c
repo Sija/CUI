@@ -209,29 +209,6 @@ static void cui__mde_lang(const cui__mde_layout *L, int k, char out[24]) {
     out[n] = 0;
 }
 
-/* Whether the line [s, s + n) is a mark of front matter: --- and nothing else, or ... at its end. */
-static bool cui__mde_front_mark(const char *s, int n, bool end) {
-    while (n > 0 && (cui__mde_space(s[n - 1]) || s[n - 1] == '\r')) n--;
-    return n == 3 && (!memcmp(s, "---", 3) || (end && !memcmp(s, "...", 3)));
-}
-
-/* Where the front matter ends, the YAML between two --- at the top of the text; 0 when there is none. An
- * empty line after the first --- makes that a rule. */
-static int cui__mde_front_end(const cui__mde_layout *L) {
-    const char *s = L->text, *end = s + L->len;
-    for (int k = 0; s <= end; k++) {
-        const char *nl = memchr(s, '\n', (size_t)(end - s));
-        int n = (int)((nl ? nl : end) - s), i = 0;
-        if (k == 0 && !cui__mde_front_mark(s, n, false)) return 0;
-        while (i < n && (cui__mde_space(s[i]) || s[i] == '\r')) i++;
-        if (k == 1 && (i == n || cui__mde_front_mark(s, n, true))) return 0;
-        if (k > 1 && cui__mde_front_mark(s, n, true)) return (int)(s - L->text) + n;
-        if (!nl) return 0;
-        s = nl + 1;
-    }
-    return 0;
-}
-
 /* Splits the text into lines and finds what each one is. */
 static void cui__mde_scan(cui_ctx *ui, cui__mde_layout *L) {
     const char *s = L->text, *end = s + L->len;
@@ -242,7 +219,7 @@ static void cui__mde_scan(cui_ctx *ui, cui__mde_layout *L) {
     L->nlines = n;
     cui__md_scan scan;
     memset(&scan, 0, sizeof scan);
-    int at = 0, first = 0, fence = -1, lex = 0, front = cui__mde_front_end(L);
+    int at = 0, first = 0, fence = -1, lex = 0, front = cui__md_front_end(s, L->len);
     char lang[24] = "";
     for (int k = 0; k < n; k++) {
         cui__mde_line *l = &L->lines[k];
@@ -1801,8 +1778,7 @@ static void cui__mde_colors(cui_ctx *ui, cui__mde_paint *p) {
     if (!p->focused) p->sel = cui_alpha(p->fg, dark ? 0.12f : 0.08f);   /* resting: a quiet selection */
     p->caret = p->bar = cui__emphasis(ui);
     cui__syntax_colors(ui, p->tokens);
-    static const cui_tone tones[] = { CUI_TONE_INFO, CUI_TONE_SUCCESS, CUI_TONE_VIOLET, CUI_TONE_WARNING, CUI_TONE_DANGER };
-    for (int k = 0; k < CUI_COUNTOF(tones); k++) p->alerts[k] = cui__tone_color(ui, tones[k]);
+    for (int k = 0; k < CUI_COUNTOF(p->alerts); k++) p->alerts[k] = cui__md_alert_color(ui, k + 1);
 }
 
 /* Follows the caret after a key, keeps the scroll in range and finds where the caret is drawn. */

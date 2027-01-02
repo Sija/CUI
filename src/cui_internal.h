@@ -1130,6 +1130,10 @@ typedef struct {
     bool para;
 } cui__md_scan;                      /* zero at the start of the text */
 void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out);
+/* Where the front matter ends, the YAML between two --- at the top of the text; 0 when there is none. */
+int cui__md_front_end(const char *s, int n);
+/* The color of an alert, by the number that cui__md_source_line.alert has. */
+cui_color cui__md_alert_color(cui_ctx *ui, int alert);
 
 /* ---- syntax highlighting (cui_code.c): the code block, the code editor and the diff viewer ---- */
 typedef struct {

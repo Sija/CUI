@@ -15768,6 +15768,84 @@ static bool md_find_link(cui_ctx *ui, md_test *m, float y, cui_vec2 *at) {
 static unsigned md_rng = 0x2545F491u;
 static unsigned md_rand(void) { md_rng ^= md_rng << 13; md_rng ^= md_rng >> 17; md_rng ^= md_rng << 5; return md_rng; }
 
+static bool has_color(cui_ctx *ui, cui_color want);
+static float md_height(cui_ctx *ui, md_test *m, const char *text) {
+    snprintf(m->text, sizeof m->text, "%s", text);
+    md_frames(ui, m, 3);
+    return md_rect(ui).h;
+}
+static void test_markdown_alerts(void) {
+    printf("markdown: alerts, front matter\n");
+    cui_ctx *ui = new_ctx();
+    static md_test m;
+    memset(&m, 0, sizeof m);
+    /* an alert has its name above the text, and the color of its tone */
+    const cui_theme *t = cui_theme_get(ui);
+    const struct { const char *name; cui_color tone; } kinds[] = {
+        { "NOTE", t->tone_sky }, { "tip", t->colors[CUI_TOKEN_SUCCESS] }, { "Important", t->tone_violet },
+        { "WARNING", t->colors[CUI_TOKEN_WARNING] }, { "CAUTION", t->colors[CUI_TOKEN_DANGER] },
+    };
+    float line = md_height(ui, &m, "> text");
+    for (int k = 0; k < 5; k++) {
+        char text[64];
+        cui_color tone = kinds[k].tone;
+        snprintf(text, sizeof text, "> [!%s]", kinds[k].name);
+        CHECK_NEAR(md_height(ui, &m, text), line, 0.5f);
+        CHECK(has_color(ui, tone));
+        snprintf(text, sizeof text, "> [!%s]  \r\n>\r\n> text", kinds[k].name);
+        float h = md_height(ui, &m, text);
+        CHECK(h > line * 2 && h < line * 2.5f);
+        CHECK(has_color(ui, tone));
+    }
+    /* none of these is one: the mark is only part of the line, not in the first line, or in a list or another quote */
+    static const char *const plain[] = { "> [!NOTE] text", "> [!NOTES]", "> [NOTE]", "> text\n> [!NOTE]", ">\n> [!NOTE]", "- > [!NOTE]\n  > text", "> > [!NOTE]\n> > text", "[!NOTE]", ">     [!NOTE]" };
+    for (int k = 0; k < (int)(sizeof plain / sizeof plain[0]); k++) {
+        CHECK(md_height(ui, &m, plain[k]) > 0);
+        CHECK(!has_color(ui, kinds[0].tone));
+    }
+    /* its text is markdown, and a line without > is not part of the name */
+    md_height(ui, &m, "> [!NOTE]\n> see [this](https://e.org)");
+    cui_rect r = md_rect(ui);
+    cui_vec2 at;
+    CHECK(md_find_link(ui, &m, r.y + r.h - line / 2, &at));
+    CHECK_NEAR(md_height(ui, &m, "> [!NOTE]\ntext"), md_height(ui, &m, "> [!NOTE]\n\ntext"), 0.5f);
+
+    /* front matter is a block of YAML: as tall as one in a fence */
+    float code = md_height(ui, &m, "```yaml\na: 1\nb: 2\n```\n\ntext");
+    CHECK_NEAR(md_height(ui, &m, "---\na: 1\nb: 2\n---\n\ntext"), code, 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "--- \r\na: 1\r\nb: 2\r\n...\r\ntext"), code, 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\n# a\n\n---"), md_height(ui, &m, "```yaml\n# a\n\n```"), 0.5f);
+    /* a rule, and text or a heading */
+    CHECK_NEAR(md_height(ui, &m, "---\n\na: 1\n\n---"), md_height(ui, &m, "***\n\na: 1\n\n***"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\na: 1"), md_height(ui, &m, "***\na: 1"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\n---\na"), md_height(ui, &m, "***\n***\na"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "\n---\na: 1\n---"), md_height(ui, &m, "***\n# a: 1") , line * 2);
+    /* tasks below it keep their offsets */
+    snprintf(m.text, sizeof m.text, "---\na: 1\n---\n- [ ] task");
+    md_frames(ui, &m, 3);
+    r = md_rect(ui);
+    m.toggles = 0;
+    click_at(ui, build_md, &m, r.x + 9, r.y + r.h - line / 2);
+    CHECK(m.toggles == 1 && m.res.task_line == 4 && cui_markdown_apply_task(m.text, &m.res));
+    CHECK(!strcmp(m.text, "---\na: 1\n---\n- [x] task"));
+
+    /* text that arrives: neither shows as something else first, so the view only grows */
+    static const char *const replies[] = { "> [!IMPORTANT]\n> Save first.\n", "---\ntitle: Notes\ntags: [a, b]\n---\n\nDone.", "---\n\nA rule." };
+    m.streaming = true;
+    for (int k = 0; k < 3; k++) {
+        int n = (int)strlen(replies[k]);
+        float prev = 0;
+        snprintf(m.text, sizeof m.text, "%s", replies[k]);
+        for (m.length = 1; m.length <= n; m.length++) {
+            if (k > 0 && m.length < 3) continue;   /* the dashes, one after the other */
+            md_frames(ui, &m, 2);
+            float h = md_rect(ui).h;
+            CHECK(h > prev - line * (k == 1 ? 1.1f : 0.05f));   /* the closing --- was a line of the YAML while it arrived */
+            prev = h;
+        }
+    }
+    cui_destroy(ui);
+}
 static void test_markdown(void) {
     printf("markdown: edge cases, links, tasks, keys, streaming, fuzz\n");
     cui_ctx *ui = new_ctx();
@@ -15929,7 +16007,7 @@ static void test_markdown(void) {
     /* random markdown-ish input at random widths */
     {
         static const char *const bits[] = { "*", "**", "_", "~~", "`", "```", "[", "](", ")", "<", ">", "#", "- ", "1. ", "|", "\n", "\n\n",
-                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "https://", "www.", "word ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
+                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "https://", "www.", "word ", "> [!NOTE]\n", "---\na: ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
         for (int iter = 0; iter < 400; iter++) {
             int o = 0, parts = (int)(md_rand() % 120);
             for (int k = 0; k < parts; k++) {
@@ -22735,6 +22813,7 @@ int main(void) {
     test_tools();
     test_hex_view();
     test_markdown();
+    test_markdown_alerts();
     test_code_editor();
     test_markdown_editor_keys();
     test_markdown_editor_layout();
